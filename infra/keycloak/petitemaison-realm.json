@@ -1,0 +1,90 @@
+{
+  "realm": "petitemaison",
+  "displayName": "La Petite Maison de l'Épouvante",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": false,
+  "verifyEmail": false,
+  "loginWithEmailAllowed": true,
+  "resetPasswordAllowed": true,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "passwordPolicy": "length(12) and upperCase(1) and lowerCase(1) and digits(1) and notUsername",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "roles": {
+    "realm": [
+      { "name": "membre",     "description": "Utilisateur inscrit : publie et consulte des annonces de troc" },
+      { "name": "moderateur", "description": "Modère les annonces de l'espace communautaire" },
+      { "name": "admin",      "description": "Administration de la plateforme" },
+      {
+        "name": "default-roles-petitemaison",
+        "description": "Rôles attribués à tout nouvel inscrit",
+        "composite": true,
+        "composites": { "realm": ["membre"] }
+      }
+    ]
+  },
+  "defaultRole": { "name": "default-roles-petitemaison" },
+  "clients": [
+    {
+      "clientId": "pme-front",
+      "name": "Front React",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": ["https://localhost/*"],
+      "webOrigins": ["https://localhost"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://localhost/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience-pme-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "pme-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "pme-api",
+      "name": "API back-end (resource server)",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
+      "clientId": "pme-tests",
+      "name": "Client de tests automatisés (tests d'acceptation / charge) — dev uniquement",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "audience-pme-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "pme-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ]
+}

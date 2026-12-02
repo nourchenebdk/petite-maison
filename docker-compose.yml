@@ -1,0 +1,185 @@
+# =============================================================================
+# La Petite Maison de l'Épouvante — POC "Troc communautaire + notifications"
+# Environnement local (dev / bac à sable). La cible managée est Kubernetes (AKS).
+#
+# Règles appliquées :
+#  - AUCUN secret en dur : tout vient de .env (non versionné, cf. .env.example)
+#  - Un seul point d'entrée exposé : nginx (80/443). Grafana uniquement en local.
+#  - Segmentation réseau : cf. network.yaml
+#  - Conteneurs durcis : no-new-privileges, limites mémoire, healthchecks
+# =============================================================================
+name: petite-maison
+
+include:
+  - network.yaml
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+
+services:
+
+  # ---------------------------------------------------------------- Entrée ---
+  nginx:
+    <<: *hardening
+    image: nginx:1.28-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/certs:/etc/nginx/certs:ro
+    networks: [frontend]
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { memory: 128m }
+
+  # ------------------------------------------------------- Authentification ---
+  keycloak:
+    <<: *hardening
+    image: quay.io/keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?à définir dans .env}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?à définir dans .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?à définir dans .env}
+      KC_HOSTNAME: https://${APP_HOST:-localhost}/auth
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HTTP_MANAGEMENT_RELATIVE_PATH: /
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+    volumes:
+      - ./infra/keycloak/petitemaison-realm.json:/opt/keycloak/data/import/petitemaison-realm.json:ro
+    networks: [frontend, backend, monitoring]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # l'image Keycloak est minimale (ni curl ni grep) : requête HTTP en bash pur
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r status <&3 && [[ $$status == *' 200'* ]]"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits: { memory: 1g }
+
+  # ------------------------------------------------------------- Données ---
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:?à définir dans .env}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?à définir dans .env}
+      # mots de passe des comptes applicatifs, utilisés par init-db.sh
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      TROC_DB_PASSWORD: ${TROC_DB_PASSWORD:?à définir dans .env}
+      NOTIF_DB_PASSWORD: ${NOTIF_DB_PASSWORD:?à définir dans .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits: { memory: 512m }
+
+  # ----------------------------------------------------------- Messaging ---
+  kafka:
+    <<: *hardening
+    image: apache/kafka:4.1.0
+    environment:
+      # Mode KRaft : un seul nœud broker+controller, pas de Zookeeper (KISS)
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { memory: 1g }
+
+  # Création des topics au démarrage (conteneur éphémère)
+  kafka-init:
+    image: apache/kafka:4.1.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic troc.annonce-publiee --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic troc.annonce-publiee.dlq --partitions 1 --replication-factor 1
+    networks: [backend]
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # ---------------------------------------------------------- Monitoring ---
+  prometheus:
+    <<: *hardening
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks: [monitoring]
+    deploy:
+      resources:
+        limits: { memory: 512m }
+
+  grafana:
+    <<: *hardening
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?à définir dans .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?à définir dans .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"   # local uniquement, jamais exposé publiquement
+    networks: [monitoring, frontend]  # frontend = accès au port publié depuis l'hôte
+    depends_on: [prometheus]
+    deploy:
+      resources:
+        limits: { memory: 256m }
+
+  # ----------------------------------------- Services applicatifs (à venir) ---
+  # back-troc  : Spring Boot — publication d'annonces de troc  -> Kafka
+  # back-notif : Spring Boot — consomme les annonces -> notifie les intéressés
+  # front      : React (build npm) servi par nginx
+
+volumes:
+  pgdata:
+  kafka-data:
+  prometheus-data:
+  grafana-data:

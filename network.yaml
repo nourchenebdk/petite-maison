@@ -1,0 +1,25 @@
+# =============================================================================
+# network.yaml — Réseaux virtuels entre conteneurs (segmentation réseau)
+# Inclus par docker-compose.yml (directive "include").
+#
+#   frontend   : tout ce que le reverse proxy nginx doit pouvoir joindre
+#   backend    : données et messaging — INTERNE, aucune sortie vers Internet,
+#                injoignable depuis nginx
+#   monitoring : Prometheus/Grafana + services exposant des métriques
+#
+# Principe : un conteneur ne voit que les réseaux auxquels il est rattaché
+# (moindre privilège). Ex : nginx ne peut PAS joindre PostgreSQL ni Kafka.
+# Équivalent Kubernetes : Services + NetworkPolicies.
+# =============================================================================
+networks:
+  frontend:
+    name: pme-frontend
+    driver: bridge
+  backend:
+    name: pme-backend
+    driver: bridge
+    internal: true
+  monitoring:
+    name: pme-monitoring
+    driver: bridge
+    internal: true

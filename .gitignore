@@ -1,0 +1,18 @@
+# Secrets — jamais versionnés
+.env
+*.env
+!.env.example
+infra/nginx/certs/*
+!infra/nginx/certs/.gitkeep
+
+# Build
+target/
+node_modules/
+dist/
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store

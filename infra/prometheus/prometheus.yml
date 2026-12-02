@@ -1,0 +1,26 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Keycloak : port de management 9000 (non exposé par nginx)
+  - job_name: keycloak
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["keycloak:9000"]
+
+  # Services Spring Boot : Actuator sur un port de management dédié (8081),
+  # jamais routé par nginx
+  - job_name: back-troc
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["back-troc:8081"]
+
+  - job_name: back-notif
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["back-notif:8081"]
