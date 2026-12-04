@@ -25,6 +25,24 @@ create_user() {
   echo "Utilisateur '$username' prêt (rôle : $role)"
 }
 
-create_user nour           nour@demo.local  "$DEMO_MEMBRE_PASSWORD"     membre
-create_user bob.membre     bob@demo.local   "$DEMO_MEMBRE_PASSWORD"     membre
-create_user mod.chloe      chloe@demo.local "$DEMO_MODERATEUR_PASSWORD" moderateur
+delete_user() {
+  local username="$1" id
+  id="$(kc get users -r petitemaison -q username="$username" -q exact=true \
+        --fields id --format csv --noquotes | tr -d '\r')"
+  if [[ -n "$id" ]]; then
+    kc delete "users/$id" -r petitemaison
+    echo "Ancien compte '$username' supprimé"
+  fi
+}
+
+# Anciens comptes de démo (remplacés ci-dessous) : supprimés s'ils existent
+for ancien in nour bob.membre mod.chloe; do delete_user "$ancien"; done
+
+# Scénario de démo :
+#  nourchene publie les annonces (US1/US2)
+#  alice s'intéresse aux FIGURINE, lilia aux BD (US3/US4 : seule alice est notifiée d'une FIGURINE)
+#  emilie modère (US5)
+create_user nourchene  nourchene@demo.local  "$DEMO_MEMBRE_PASSWORD"     membre
+create_user alice      alice@demo.local      "$DEMO_MEMBRE_PASSWORD"     membre
+create_user lilia      lilia@demo.local      "$DEMO_MEMBRE_PASSWORD"     membre
+create_user emilie     emilie@demo.local     "$DEMO_MODERATEUR_PASSWORD" moderateur

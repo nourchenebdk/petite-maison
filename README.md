@@ -38,6 +38,17 @@ docker compose up -d             # démarre la stack
 ./scripts/create-demo-users.sh   # crée les comptes de démo dans Keycloak
 ```
 
+### Comptes de démo
+
+Créés par `create-demo-users.sh` (e-mails `@demo.local`). Les mots de passe sont dans `.env` : `DEMO_MEMBRE_PASSWORD` pour les membres, `DEMO_MODERATEUR_PASSWORD` pour la modératrice. Le script supprime aussi les anciens comptes de démo s'ils existent, et peut être relancé sans risque.
+
+| Compte | Rôle | Scénario |
+|---|---|---|
+| `nourchene` | membre | publie les annonces de troc |
+| `alice` | membre | intéressée par les figurines : notifiée d'une annonce FIGURINE |
+| `lilia` | membre | intéressée par les BD : **pas** notifiée d'une annonce FIGURINE |
+| `emilie` | moderateur | masque les annonces (un simple membre reçoit 403) |
+
 - Login Keycloak : https://localhost/auth/realms/petitemaison/account (certificat auto-signé : accepter l'avertissement)
 - Grafana : http://localhost:3000
 
