@@ -28,7 +28,8 @@ class PublicateurEvenementsTest {
 
     private static final String TOPIC = "troc.annonce-publiee";
     private static final AnnoncePubliee EVENEMENT = new AnnoncePubliee(UUID.randomUUID(), "Figurine Freddy",
-            Categorie.FIGURINE, TypeAnnonce.ECHANGE, Instant.parse("2026-12-04T10:00:00Z"));
+            Categorie.FIGURINE, TypeAnnonce.ECHANGE, "3f8a1c52-0000-4000-8000-000000000001",
+            Instant.parse("2026-12-04T10:00:00Z"));
 
     @Mock
     private KafkaTemplate<String, Object> kafka;
@@ -54,10 +55,11 @@ class PublicateurEvenementsTest {
         verify(kafka).send(TOPIC, "FIGURINE", EVENEMENT);
     }
 
+    /** Minimisation : l'identifiant opaque de l'auteur (US4 « sauf l'auteur »), mais ni description ni pseudo. */
     @Test
-    void l_evenement_ne_contient_ni_description_ni_identite_de_l_auteur() {
+    void l_evenement_porte_l_identifiant_opaque_de_l_auteur_mais_ni_description_ni_pseudo() {
         assertThat(Arrays.stream(AnnoncePubliee.class.getRecordComponents()).map(RecordComponent::getName))
-                .containsExactly("id", "titre", "categorie", "type", "publieeLe")
-                .doesNotContain("description", "auteurId", "auteurPseudo");
+                .containsExactly("id", "titre", "categorie", "type", "auteurId", "publieeLe")
+                .doesNotContain("description", "auteurPseudo");
     }
 }

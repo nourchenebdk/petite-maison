@@ -46,8 +46,9 @@ Poste de dev sous Windows + Git Bash :
 - JWT : signature via JWKS interne, émetteur `https://localhost/auth/realms/petitemaison`, audience `pme-api`,
   rôles dans `realm_access.roles`. Erreurs au format ProblemDetail, sans stack trace.
 - Événement Kafka `troc.annonce-publiee`, envoyé après commit, clé = catégorie, JSON :
-  `{id, titre, categorie, type, publieeLe (ISO-8601)}`. Ni description ni identité de l'auteur :
-  back-notif ne peut donc pas exclure l'auteur des notifications sans faire évoluer ce contrat.
+  `{id, titre, categorie, type, auteurId, publieeLe (ISO-8601)}`. `auteurId` = « sub » Keycloak
+  (identifiant opaque) : back-notif s'en sert pour le critère US4 « sauf l'auteur ». Ni description ni pseudo
+  (minimisation RGPD, justification dans `AnnoncePubliee`). L'API REST, elle, n'expose jamais `auteurId`.
 - Variables d'environnement : `TROC_DB_URL`, `TROC_DB_USER`, `TROC_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`,
   `JWT_JWK_SET_URI`, `JWT_ISSUER_URI`, `JWT_AUDIENCE`.
 - Keycloak 26 : un compte sans prénom ni nom est « not fully set up » et ne reçoit pas de jeton

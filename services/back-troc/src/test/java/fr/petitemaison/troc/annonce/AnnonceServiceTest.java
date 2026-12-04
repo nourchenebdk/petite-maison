@@ -68,7 +68,7 @@ class AnnonceServiceTest {
         ArgumentCaptor<AnnoncePubliee> evenement = ArgumentCaptor.forClass(AnnoncePubliee.class);
         verify(evenements).publishEvent(evenement.capture());
         assertThat(evenement.getValue()).isEqualTo(new AnnoncePubliee(
-                id, "Figurine Freddy", Categorie.FIGURINE, TypeAnnonce.DON, MAINTENANT));
+                id, "Figurine Freddy", Categorie.FIGURINE, TypeAnnonce.DON, "sub-1", MAINTENANT));
     }
 
     @Test

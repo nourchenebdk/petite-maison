@@ -43,7 +43,10 @@ public class Annonce {
     @Column(nullable = false, length = 10)
     private StatutAnnonce statut;
 
-    /** Claim "sub" du jeton Keycloak : usage interne uniquement. */
+    /**
+     * Claim "sub" du jeton Keycloak : jamais renvoyé par l'API, transmis seulement à back-notif
+     * dans l'événement AnnoncePubliee (critère US4 « sauf l'auteur »).
+     */
     @Column(name = "auteur_id", nullable = false, length = 64)
     private String auteurId;
 

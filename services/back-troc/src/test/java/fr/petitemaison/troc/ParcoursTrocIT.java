@@ -105,15 +105,16 @@ class ParcoursTrocIT {
                 .andReturn().getResponse().getContentAsString();
         String id = json.readTree(reponse).get("id").asText();
 
-        // Événement Kafka reçu : clé = catégorie, sans description ni identité de l'auteur
+        // Événement Kafka reçu : clé = catégorie, identifiant opaque de l'auteur (US4 « sauf l'auteur »),
+        // ni description ni pseudo
         ConsumerRecord<String, String> message = lireJusqua(m -> m.value().contains(id)).getLast();
         assertThat(message.key()).isEqualTo("FIGURINE");
         JsonNode evenement = json.readTree(message.value());
         assertThat(evenement.get("titre").asText()).isEqualTo("Figurine Pinhead 1987");
         assertThat(evenement.get("type").asText()).isEqualTo("ECHANGE");
         assertThat(Instant.parse(evenement.get("publieeLe").asText())).isNotNull();   // ISO-8601
+        assertThat(evenement.get("auteurId").asText()).isEqualTo(Jetons.SUB_NOURCHENE);
         assertThat(evenement.has("description")).isFalse();
-        assertThat(evenement.has("auteurId")).isFalse();
         assertThat(evenement.has("auteurPseudo")).isFalse();
         assertThat(message.headers().lastHeader("__TypeId__")).isNull();
 
