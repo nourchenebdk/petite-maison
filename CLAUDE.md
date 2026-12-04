@@ -29,8 +29,11 @@ Prometheus/Grafana, GitHub Actions. Dev local : Docker Compose. Plus tard : Mini
 docker compose up -d --build       # démarre la stack
 ./scripts/create-demo-users.sh     # comptes Keycloak (voir « Comptes de démo »), supprime les anciens
 ./scripts/demo-troc.sh             # démo back-troc de bout en bout
+./scripts/demo-notif.sh            # démo back-notif (US3/US4), à travers back-troc et Kafka
 cd services/back-troc && ./mvnw verify   # unitaires + intégration (Testcontainers, Docker requis) + JaCoCo ≥ 80 %
+cd services/back-notif && ./mvnw verify  # idem pour back-notif
 ```
+Les fonctions communes des démos (jetons, appels HTTP) sont dans `scripts/lib/demo-commun.sh`.
 Poste de dev sous Windows + Git Bash :
 - JDK 21 Temurin installé (winget) mais pas par défaut (Java 25) :
   `export JAVA_HOME="/c/Program Files/Eclipse Adoptium/jdk-21.0.13.10002-hotspot"` avant `./mvnw`.
@@ -53,6 +56,23 @@ Poste de dev sous Windows + Git Bash :
   `JWT_JWK_SET_URI`, `JWT_ISSUER_URI`, `JWT_AUDIENCE`.
 - Keycloak 26 : un compte sans prénom ni nom est « not fully set up » et ne reçoit pas de jeton
   (géré par `create-demo-users.sh`).
+
+## back-notif (services/back-notif)
+- Package `fr.petitemaison.notif` : `interet` (US3), `notification` (US4), `evenement` (consommateur Kafka,
+  réessais + DLQ), `annonce` (Categorie, TypeAnnonce : copie du contrat de back-troc), `securite`, `erreur`.
+- API (rôle membre, membre identifié par le `sub` du jeton) : `GET`/`PUT /api/notifications/interets`
+  (remplace l'ensemble), `GET /api/notifications?page=&taille=`, `PATCH /api/notifications/{id}/lue`
+  (404 si la notification n'appartient pas au membre). Toute autre route : refusée.
+- Consomme `troc.annonce-publiee` (groupe `back-notif`) dans une classe propre au service (le contrat est le JSON).
+  Notifie les intéressés sauf l'auteur ; idempotent (vérification + `UNIQUE (membre_id, annonce_id)`).
+- Erreurs : 3 tentatives puis `troc.annonce-publiee.dlq`. Illisible (dont catégorie inconnue) ou incomplet
+  (dont `auteurId` absent) : DLQ immédiate. Un message illisible y est copié tel quel, un message lisible
+  y est republié tel que lu. Les événements publiés avant l'ajout de `auteurId` finissent en DLQ.
+- Métriques : `notifications_creees_total{categorie}`, `spring_kafka_listener_seconds_*{error}`.
+- Variables d'environnement : `NOTIF_DB_URL`, `NOTIF_DB_USER`, `NOTIF_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`,
+  `JWT_JWK_SET_URI`, `JWT_ISSUER_URI`, `JWT_AUDIENCE`.
+- nginx : la route `/api/notifications` est une regex `^/api/notifications(/|$)` (un préfixe avec barre finale
+  redirigeait la liste en 301).
 
 ## Comptes de démo (Keycloak, e-mails @demo.local)
 | Compte | Rôle | Usage dans la démo | Mot de passe (.env) |
@@ -87,6 +107,9 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
 ## État
 Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo,
 back-troc (US1/US2/US5 : code, 45 tests unitaires + 2 tests d'intégration Testcontainers, couverture 100 %,
-image Docker non-root, service Compose, workflow CI `.github/workflows/back-troc.yml`, `demo-troc.sh`).
-À faire : back-notif (US3/US4), front React, pipeline CI/CD complet (SonarCloud, Trivy, ZAP),
-Minikube + Argo CD, tests de charge JMeter, plan de remédiation.
+image Docker non-root, service Compose, `demo-troc.sh`),
+back-notif (US3/US4 : 45 tests unitaires + 2 tests d'intégration Testcontainers, couverture 99,6 %, DLQ,
+image Docker non-root, service Compose, `demo-notif.sh`),
+CI : workflow réutilisable `_service-maven.yml` appelé par `back-troc.yml` et `back-notif.yml`.
+À faire : front React, pipeline CI/CD complet (SonarCloud, Trivy, ZAP),
+Minikube + Argo CD, tests de charge JMeter, plan de remédiation (dont `troc.annonce-masquee`).
