@@ -1,0 +1,89 @@
+# Configuration de back-troc. AUCUN secret ici : tout ce qui dépend de l'environnement
+# vient de variables d'environnement (docker-compose.yml lit .env, plus tard des Secrets Kubernetes).
+# Les variables sans valeur par défaut sont obligatoires : le service refuse de démarrer sans elles.
+spring:
+  application:
+    name: back-troc
+
+  datasource:
+    url: ${TROC_DB_URL}
+    username: ${TROC_DB_USER}
+    password: ${TROC_DB_PASSWORD}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate          # le schéma appartient à Flyway
+    properties:
+      hibernate.jdbc.time_zone: UTC
+
+  flyway:
+    enabled: true
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # valeur : JSON avec l'ObjectMapper Spring, sans en-tête de type (cf. ConfigKafka)
+      acks: all
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # clés publiques lues sur le réseau interne (http://keycloak:8080/...)
+          jwk-set-uri: ${JWT_JWK_SET_URI}
+          # émetteur attendu dans le claim "iss" (URL publique https://localhost/auth/...)
+          issuer-uri: ${JWT_ISSUER_URI}
+          # audience attendue dans le claim "aud"
+          audiences: ${JWT_AUDIENCE}
+
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: 8080
+  shutdown: graceful
+  # derrière nginx : X-Forwarded-* pris en compte pour l'en-tête Location (https://localhost/...)
+  forward-headers-strategy: framework
+  error:
+    include-stacktrace: never
+    include-message: never
+
+troc:
+  kafka:
+    topic-annonce-publiee: ${TROC_TOPIC_ANNONCE_PUBLIEE:troc.annonce-publiee}
+
+# Actuator sur un port dédié, jamais routé par nginx
+management:
+  server:
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        readiness:
+          include: readinessState,db
+  metrics:
+    tags:
+      application: back-troc
+    distribution:
+      # histogrammes => p95 calculable dans Prometheus (histogram_quantile)
+      percentiles-histogram:
+        http.server.requests: true
+
+# Logs structurés JSON (format ECS), exploitables par un agrégateur de logs
+logging:
+  structured:
+    format:
+      console: ecs
+    ecs:
+      service:
+        name: back-troc
