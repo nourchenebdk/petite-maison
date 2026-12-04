@@ -1,6 +1,6 @@
 # =============================================================================
 # La Petite Maison de l'Épouvante — POC "Troc communautaire + notifications"
-# Environnement local (dev / bac à sable). La cible managée est Kubernetes (AKS).
+# Environnement local (dev / bac à sable). Cible suivante : Kubernetes local (Minikube).
 #
 # Règles appliquées :
 #  - AUCUN secret en dur : tout vient de .env (non versionné, cf. .env.example)
@@ -173,8 +173,42 @@ services:
       resources:
         limits: { memory: 256m }
 
-  # ----------------------------------------- Services applicatifs (à venir) ---
-  # back-troc  : Spring Boot — publication d'annonces de troc  -> Kafka
+  # ------------------------------------------------- Services applicatifs ---
+  # back-troc : Spring Boot — publication d'annonces de troc -> Kafka (US1, US2, US5)
+  back-troc:
+    <<: *hardening
+    build: ./services/back-troc
+    image: petite-maison/back-troc:local
+    environment:
+      TROC_DB_URL: jdbc:postgresql://postgres:5432/troc
+      TROC_DB_USER: troc
+      TROC_DB_PASSWORD: ${TROC_DB_PASSWORD:?à définir dans .env}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # clés publiques lues en interne ; émetteur = URL publique inscrite dans les jetons
+      JWT_JWK_SET_URI: http://keycloak:8080/auth/realms/petitemaison/protocol/openid-connect/certs
+      JWT_ISSUER_URI: https://${APP_HOST:-localhost}/auth/realms/petitemaison
+      JWT_AUDIENCE: pme-api
+    # frontend : joignable par nginx ; backend : PostgreSQL, Kafka, Keycloak (JWKS) ;
+    # monitoring : scrappé par Prometheus sur le port 8081
+    networks: [frontend, backend, monitoring]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      # image JRE minimale (pas de curl) : requête HTTP en bash pur, comme pour Keycloak
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health/readiness HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r status <&3 && [[ $$status == *' 200'* ]]"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    deploy:
+      resources:
+        limits: { memory: 512m }
+
   # back-notif : Spring Boot — consomme les annonces -> notifie les intéressés
   # front      : React (build npm) servi par nginx
 
