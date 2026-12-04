@@ -29,9 +29,29 @@ Prometheus/Grafana, GitHub Actions. Dev local : Docker Compose. Plus tard : Mini
 docker compose up -d --build       # démarre la stack
 ./scripts/create-demo-users.sh     # comptes Keycloak (voir « Comptes de démo »), supprime les anciens
 ./scripts/demo-troc.sh             # démo back-troc de bout en bout
-cd services/back-troc && mvn verify   # tests unitaires + intégration (Testcontainers, Docker requis)
+cd services/back-troc && ./mvnw verify   # unitaires + intégration (Testcontainers, Docker requis) + JaCoCo ≥ 80 %
 ```
-Poste de dev sous Windows + Git Bash : utiliser `MSYS_NO_PATHCONV=1` pour les chemins Linux passés à `docker exec`.
+Poste de dev sous Windows + Git Bash :
+- JDK 21 Temurin installé (winget) mais pas par défaut (Java 25) :
+  `export JAVA_HOME="/c/Program Files/Eclipse Adoptium/jdk-21.0.13.10002-hotspot"` avant `./mvnw`.
+- `MSYS_NO_PATHCONV=1` uniquement sur les commandes `docker exec` (chemins Linux) ; exporté globalement,
+  il casse les chemins de fichiers temporaires passés à curl.
+- Corps JSON accentués envoyés à curl par stdin (`--data-binary @-`) : en argument, ils sont transcodés
+  dans la page de code Windows et ne sont plus de l'UTF-8 valide.
+
+## back-troc (services/back-troc)
+- Package `fr.petitemaison.troc` : `annonce` (entité, service, contrôleur, dto), `securite`, `evenement`, `erreur`.
+- API : `POST /api/troc/annonces` (membre), `GET /api/troc/annonces?categorie=&page=&taille=` et
+  `GET /api/troc/annonces/{id}` (membre), `PATCH /api/troc/annonces/{id}/masquer` (moderateur). Toute autre route : refusée.
+- JWT : signature via JWKS interne, émetteur `https://localhost/auth/realms/petitemaison`, audience `pme-api`,
+  rôles dans `realm_access.roles`. Erreurs au format ProblemDetail, sans stack trace.
+- Événement Kafka `troc.annonce-publiee`, envoyé après commit, clé = catégorie, JSON :
+  `{id, titre, categorie, type, publieeLe (ISO-8601)}`. Ni description ni identité de l'auteur :
+  back-notif ne peut donc pas exclure l'auteur des notifications sans faire évoluer ce contrat.
+- Variables d'environnement : `TROC_DB_URL`, `TROC_DB_USER`, `TROC_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`,
+  `JWT_JWK_SET_URI`, `JWT_ISSUER_URI`, `JWT_AUDIENCE`.
+- Keycloak 26 : un compte sans prénom ni nom est « not fully set up » et ne reçoit pas de jeton
+  (géré par `create-demo-users.sh`).
 
 ## Comptes de démo (Keycloak, e-mails @demo.local)
 | Compte | Rôle | Usage dans la démo | Mot de passe (.env) |
@@ -51,6 +71,8 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
 - Actuator sur le port 8081, jamais exposé par nginx.
 
 ## État
-Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo.
-À faire : back-troc (code + tests + CI, jamais commité jusqu'ici), back-notif, front React,
-pipeline CI/CD complet (SonarCloud, Trivy, ZAP), Minikube + Argo CD, tests de charge JMeter, plan de remédiation.
+Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo,
+back-troc (US1/US2/US5 : code, 45 tests unitaires + 2 tests d'intégration Testcontainers, couverture 100 %,
+image Docker non-root, service Compose, workflow CI `.github/workflows/back-troc.yml`, `demo-troc.sh`).
+À faire : back-notif (US3/US4), front React, pipeline CI/CD complet (SonarCloud, Trivy, ZAP),
+Minikube + Argo CD, tests de charge JMeter, plan de remédiation.

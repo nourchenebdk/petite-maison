@@ -24,7 +24,8 @@ Internet ─HTTPS─▶│ nginx (reverse proxy, TLS) ──▶ front (React)   
 | postgres | 1 instance, 1 base + 1 compte par service | backend | non |
 | kafka | Broker d'événements (KRaft, sans Zookeeper) | backend | non |
 | prometheus / grafana | Métriques | monitoring | Grafana : 127.0.0.1:3000 |
-| back-troc, back-notif, front | *à venir* | | |
+| back-troc | API troc (Spring Boot) : annonces, événements Kafka | frontend, backend, monitoring | via nginx `/api/troc` |
+| back-notif, front | *à venir* | | |
 
 Les réseaux sont définis dans [`network.yaml`](network.yaml). `backend` et `monitoring` sont **internes** : ils n'ont aucune sortie Internet et nginx ne peut pas les joindre.
 
@@ -34,8 +35,9 @@ Prérequis : Docker + Docker Compose v2.
 
 ```bash
 ./scripts/init-local.sh          # génère .env (mots de passe aléatoires) + certificat TLS
-docker compose up -d             # démarre la stack
+docker compose up -d --build    # construit back-troc et démarre la stack
 ./scripts/create-demo-users.sh   # crée les comptes de démo dans Keycloak
+./scripts/demo-troc.sh           # démo back-troc de bout en bout
 ```
 
 ### Comptes de démo
@@ -51,6 +53,22 @@ Créés par `create-demo-users.sh` (e-mails `@demo.local`). Les mots de passe so
 
 - Login Keycloak : https://localhost/auth/realms/petitemaison/account (certificat auto-signé : accepter l'avertissement)
 - Grafana : http://localhost:3000
+
+## back-troc
+
+Service Spring Boot 3.5 (Java 21) qui porte US1 (publier une annonce), US2 (lister et consulter) et US5 (modérer).
+
+| Méthode | Route | Rôle | Réponses |
+|---|---|---|---|
+| POST | `/api/troc/annonces` | membre | 201 + `Location`, 400, 401, 403 |
+| GET | `/api/troc/annonces?categorie=&page=&taille=` | membre | 200 : annonces publiées, les plus récentes d'abord, 50 par page au maximum |
+| GET | `/api/troc/annonces/{id}` | membre | 200, 404 si absente ou masquée |
+| PATCH | `/api/troc/annonces/{id}/masquer` | moderateur | 200 (motif facultatif), 403, 404 |
+
+- **Sécurité** : jetons JWT Keycloak dont la signature, l'émetteur et l'audience `pme-api` sont vérifiés ; toute autre route est refusée. L'auteur n'est exposé que par son pseudo.
+- **Kafka** : après le commit en base, un événement est publié sur `troc.annonce-publiee` avec la catégorie pour clé et sans la description (minimisation RGPD).
+- **Observabilité** : Actuator sur le port 8081 (sondes liveness et readiness, métriques Prometheus avec histogrammes pour le p95), jamais exposé par nginx ; logs JSON.
+- **Tests** : `cd services/back-troc && ./mvnw verify` lance les tests unitaires, puis les tests d'intégration Testcontainers sur un vrai PostgreSQL et un vrai Kafka, puis vérifie que la couverture JaCoCo atteint au moins 80 %. Il faut Java 21 et Docker. La CI (`.github/workflows/back-troc.yml`) lance la même commande.
 
 ## Sécurité : règles appliquées
 
