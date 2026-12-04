@@ -1,0 +1,10 @@
+# Profil "test" : valeurs factices pour les tests (aucun appel réseau vers Keycloak :
+# MockMvc injecte directement l'authentification via jwt()).
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://keycloak.invalid/certs
+          issuer-uri: https://localhost/auth/realms/petitemaison
+          audiences: pme-api
