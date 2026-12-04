@@ -71,6 +71,19 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
 - Tests unitaires `*Test.java` (Surefire), tests d'intégration `*IT.java` (Failsafe).
 - Actuator sur le port 8081, jamais exposé par nginx.
 
+## Décisions d'architecture
+- **DRY : dans chaque service et dans la CI, pas entre services.** La sécurité (JWT Keycloak, rôles,
+  401/403) et le gestionnaire d'erreurs ProblemDetail sont **dupliqués volontairement** dans back-troc et
+  back-notif : chaque microservice se construit, se versionne et se déploie seul, sans bibliothèque commune
+  qui les lierait. DRY est appliqué à l'intérieur de chaque service (mesuré par la duplication Sonar) et dans
+  la CI (workflow réutilisable `.github/workflows/_service-maven.yml`).
+
+## Limites connues (à reprendre dans le plan de remédiation)
+- **Annonce masquée encore visible dans les notifications.** Quand un modérateur masque une annonce (US5),
+  les notifications déjà créées par back-notif gardent son titre : un titre inapproprié reste visible.
+  Correctif prévu : back-troc publie un événement `troc.annonce-masquee`, consommé par back-notif pour
+  masquer ou supprimer les notifications concernées. Accepté pour le POC (KISS).
+
 ## État
 Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo,
 back-troc (US1/US2/US5 : code, 45 tests unitaires + 2 tests d'intégration Testcontainers, couverture 100 %,
