@@ -25,7 +25,8 @@ Internet ─HTTPS─▶│ nginx (reverse proxy, TLS) ──▶ front (React)   
 | kafka | Broker d'événements (KRaft, sans Zookeeper) | backend | non |
 | prometheus / grafana | Métriques | monitoring | Grafana : 127.0.0.1:3000 |
 | back-troc | API troc (Spring Boot) : annonces, événements Kafka | frontend, backend, monitoring | via nginx `/api/troc` |
-| back-notif, front | *à venir* | | |
+| back-notif | API notifications (Spring Boot) : centres d'intérêt, consommation Kafka | frontend, backend, monitoring | via nginx `/api/notifications` |
+| front | *à venir* | | |
 
 Les réseaux sont définis dans [`network.yaml`](network.yaml). `backend` et `monitoring` sont **internes** : ils n'ont aucune sortie Internet et nginx ne peut pas les joindre.
 
@@ -35,9 +36,10 @@ Prérequis : Docker + Docker Compose v2.
 
 ```bash
 ./scripts/init-local.sh          # génère .env (mots de passe aléatoires) + certificat TLS
-docker compose up -d --build    # construit back-troc et démarre la stack
+docker compose up -d --build    # construit back-troc et back-notif, démarre la stack
 ./scripts/create-demo-users.sh   # crée les comptes de démo dans Keycloak
 ./scripts/demo-troc.sh           # démo back-troc de bout en bout
+./scripts/demo-notif.sh          # démo back-notif : centres d'intérêt et notifications
 ```
 
 ### Comptes de démo
@@ -69,6 +71,24 @@ Service Spring Boot 3.5 (Java 21) qui porte US1 (publier une annonce), US2 (list
 - **Kafka** : après le commit en base, un événement est publié sur `troc.annonce-publiee` avec la catégorie pour clé et sans la description (minimisation RGPD).
 - **Observabilité** : Actuator sur le port 8081 (sondes liveness et readiness, métriques Prometheus avec histogrammes pour le p95), jamais exposé par nginx ; logs JSON.
 - **Tests** : `cd services/back-troc && ./mvnw verify` lance les tests unitaires, puis les tests d'intégration Testcontainers sur un vrai PostgreSQL et un vrai Kafka, puis vérifie que la couverture JaCoCo atteint au moins 80 %. Il faut Java 21 et Docker. La CI (`.github/workflows/back-troc.yml`) lance la même commande.
+
+## back-notif
+
+Service Spring Boot 3.5 (Java 21) qui porte US3 (centres d'intérêt) et US4 (notification des membres intéressés, sauf l'auteur).
+
+| Méthode | Route | Rôle | Réponses |
+|---|---|---|---|
+| GET | `/api/notifications/interets` | membre | 200 : mes catégories suivies |
+| PUT | `/api/notifications/interets` | membre | 200 (remplace l'ensemble), 400, 401, 403 |
+| GET | `/api/notifications?page=&taille=` | membre | 200 : mes notifications, les plus récentes d'abord, 50 par page au maximum |
+| PATCH | `/api/notifications/{id}/lue` | membre | 200, 404 si la notification n'est pas la mienne |
+
+- **Kafka** : back-notif consomme `troc.annonce-publiee` et notifie chaque membre intéressé par la catégorie, sauf l'auteur. Un message relivré ne crée pas de doublon.
+- **Fiabilité** : après 3 tentatives, ou immédiatement si le message est illisible ou incomplet, il part sur `troc.annonce-publiee.dlq` avec la cause dans ses en-têtes, sans bloquer les messages suivants.
+- **Observabilité** : métrique `notifications_creees_total` par catégorie, métriques du listener Kafka, mêmes sondes et logs JSON que back-troc.
+- **Tests** : `cd services/back-notif && ./mvnw verify`. Le test d'intégration produit les événements en JSON brut, comme back-troc, pour vérifier le contrat entre les deux services.
+
+La CI des deux services passe par un même workflow réutilisable, `.github/workflows/_service-maven.yml`.
 
 ## Sécurité : règles appliquées
 

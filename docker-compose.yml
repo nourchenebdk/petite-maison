@@ -209,7 +209,41 @@ services:
       resources:
         limits: { memory: 512m }
 
-  # back-notif : Spring Boot — consomme les annonces -> notifie les intéressés
+  # back-notif : Spring Boot — consomme les annonces -> notifie les intéressés (US3, US4)
+  back-notif:
+    <<: *hardening
+    build: ./services/back-notif
+    image: petite-maison/back-notif:local
+    environment:
+      NOTIF_DB_URL: jdbc:postgresql://postgres:5432/notif
+      NOTIF_DB_USER: notif
+      NOTIF_DB_PASSWORD: ${NOTIF_DB_PASSWORD:?à définir dans .env}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # clés publiques lues en interne ; émetteur = URL publique inscrite dans les jetons
+      JWT_JWK_SET_URI: http://keycloak:8080/auth/realms/petitemaison/protocol/openid-connect/certs
+      JWT_ISSUER_URI: https://${APP_HOST:-localhost}/auth/realms/petitemaison
+      JWT_AUDIENCE: pme-api
+    # frontend : joignable par nginx ; backend : PostgreSQL, Kafka, Keycloak (JWKS) ;
+    # monitoring : scrappé par Prometheus sur le port 8081
+    networks: [frontend, backend, monitoring]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      # image JRE minimale (pas de curl) : requête HTTP en bash pur, comme pour Keycloak
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health/readiness HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r status <&3 && [[ $$status == *' 200'* ]]"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    deploy:
+      resources:
+        limits: { memory: 512m }
+
   # front      : React (build npm) servi par nginx
 
 volumes:
