@@ -1,0 +1,51 @@
+# Test fonctionnel identique pour les deux options : création d'un topic, publication de
+# 1000 messages (kafka-producer-perf-test), puis lecture et comptage par un consommateur.
+# Mode "lecture" : relit seulement (persistance après redémarrage du broker).
+# __BOOTSTRAP__, __MODE__ et __NOM__ sont remplacés par scripts/bac-a-sable.sh.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NOM__
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: test
+          image: apache/kafka:4.1.0
+          env:
+            - { name: BOOTSTRAP, value: "__BOOTSTRAP__" }
+            - { name: MODE, value: "__MODE__" }   # complet : topic + publication + lecture ; lecture : lecture seule
+            - { name: KAFKA_HEAP_OPTS, value: "-Xmx128m" }
+            - { name: LOG_DIR, value: /tmp }
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              b=/opt/kafka/bin
+              if [[ "$MODE" == complet ]]; then
+                $b/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" --create --if-not-exists \
+                  --topic test.bac-a-sable --partitions 3 --replication-factor 1
+                $b/kafka-producer-perf-test.sh --topic test.bac-a-sable --num-records 1000 \
+                  --record-size 200 --throughput -1 --producer-props bootstrap.servers="$BOOTSTRAP" acks=all
+              fi
+              n=$($b/kafka-console-consumer.sh --bootstrap-server "$BOOTSTRAP" --topic test.bac-a-sable \
+                --from-beginning --timeout-ms 15000 2>/dev/null | wc -l)
+              echo "MESSAGES_LUS=$n"
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
