@@ -10,6 +10,9 @@ target/
 node_modules/
 dist/
 *.log
+# cache du scanner SonarQube ; rapports Trivy et ZAP générés par les scripts (artifacts en CI)
+.sonar/
+rapports/
 
 # IDE
 .idea/
