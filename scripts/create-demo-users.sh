@@ -45,6 +45,12 @@ delete_user() {
   fi
 }
 
+# Client de test pme-tests (flux password, dev uniquement) : jetons de 15 min au lieu de 5, pour qu'un
+# scan ZAP ne s'interrompe pas. Déjà dans le realm importé ; réappliqué ici pour un realm existant
+# (l'import ne remplace pas un realm déjà présent). À supprimer en production : voir CLAUDE.md.
+client_tests_id="$(kc get clients -r petitemaison -q clientId=pme-tests --fields id --format csv --noquotes | tr -d '\r')"
+kc update "clients/$client_tests_id" -r petitemaison -s 'attributes."access.token.lifespan"=900'
+
 # Anciens comptes de démo (remplacés ci-dessous) : supprimés s'ils existent
 for ancien in nour bob.membre mod.chloe; do delete_user "$ancien"; done
 
