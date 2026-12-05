@@ -1,0 +1,20 @@
+# Certificat TLS de nginx, émis par la CA locale (ClusterIssuer pme-ca, deploy/k8s/cluster/) et
+# renouvelé par cert-manager. Remplace le certificat créé à la main par init-local.sh (Compose).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: pme-tls
+spec:
+  secretName: pme-tls
+  duration: 2160h          # 90 jours, comme Let's Encrypt
+  renewBefore: 360h        # renouvelé 15 jours avant l'expiration
+  dnsNames: [localhost]
+  ipAddresses: [127.0.0.1]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always # nouvelle clé à chaque renouvellement
+  usages: [server auth, digital signature, key encipherment]
+  issuerRef:
+    kind: ClusterIssuer
+    name: pme-ca

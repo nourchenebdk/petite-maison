@@ -1,0 +1,21 @@
+# Montée en charge de back-troc : 1 à 2 réplicas selon le CPU (metrics-server).
+# 2 au maximum : poste à 7,9 Go de RAM (voir docs/deploiement.md).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: back-troc
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: back-troc
+  minReplicas: 1
+  maxReplicas: 2
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }   # 70 % de la request (250m)
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60   # 5 min par défaut : réduit pour la démonstration
