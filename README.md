@@ -98,7 +98,7 @@ Processus complet, schéma et seuils : [`docs/pipeline.md`](docs/pipeline.md). I
 |---|---|---|
 | Secrets (gitleaks) | `securite.yml`, chaque push | `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git /repo --redact` |
 | Tests, couverture JaCoCo ≥ 80 %, SonarQube et sa quality gate | `_service-maven.yml`, job `qualite` | `./scripts/sonar-analyse.sh` |
-| Trivy : dépendances, puis image Docker | `_service-maven.yml`, job `securite` | `./scripts/trivy-scan.sh fs services/back-troc back-troc-fs` |
+| Trivy : dépendances, puis image Docker | `_service-maven.yml`, job `securite` | `./scripts/trivy-scan.sh fs back-troc` puis `image back-troc` |
 | Tests de bout en bout et OWASP ZAP | `dast.yml`, pull request vers `main` | `./scripts/zap-scan.sh` (stack démarrée) |
 
 SonarQube tourne en local à la demande (profil Compose `qualite`, http://localhost:9000, compte `admin` / `SONAR_ADMIN_PASSWORD`). Il lui faut environ 2,5 Go de mémoire : sur un poste à 8 Go, arrêtez le reste de la stack avant de le lancer. Sur un volume PostgreSQL créé avant l'ajout de SonarQube, créez sa base sans perte de données :

@@ -101,7 +101,7 @@ jobs:
         run: ./mvnw -B -q dependency:go-offline
 
       - name: Trivy — dépendances Maven (pom.xml)
-        run: ./scripts/trivy-scan.sh fs "services/${{ inputs.service }}" "${{ inputs.service }}-fs"
+        run: ./scripts/trivy-scan.sh fs "${{ inputs.service }}"
 
       # Étape à venir (Minikube + Argo CD) : publication de l'image sur GHCR après ce contrôle
       - name: Construction de l'image Docker
@@ -110,7 +110,9 @@ jobs:
 
       - name: Trivy — image Docker
         if: success() || failure()
-        run: ./scripts/trivy-scan.sh image "petite-maison/${{ inputs.service }}:ci" "${{ inputs.service }}-image"
+        env:
+          IMAGE_TAG: ci
+        run: ./scripts/trivy-scan.sh image "${{ inputs.service }}"
 
       - name: Rapports Trivy (txt, json, sarif)
         if: always()
