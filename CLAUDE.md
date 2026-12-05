@@ -16,12 +16,31 @@ US5 modération. back-troc porte US1/US2/US5, back-notif porte US3/US4.
 - Sécurité : HTTPS, authentification/autorisation (Keycloak), scan de vulnérabilités.
 - Observabilité : métriques Prometheus/Grafana, logs structurés.
 - Communication interservices (Kafka), orchestration Kubernetes **en local (Minikube), aucun fournisseur cloud**.
-- Remarques du prof : KISS, DRY, **jamais de mot de passe en dur** (.env minimum), `network.yaml`,
+- Remarques du prof : KISS, DRY, une seule base de données, **jamais de mot de passe en dur** (.env minimum),
+  `network.yaml`, expliquer la CI (outil de build) avec un schéma des outils et la capture d'un test unitaire,
   remédiation appuyée sur ISO/IEC 27001/27002.
+
+## Grille d'évaluation : niveau B visé
+- **Expérimentation** : protocole reproductible (environnement, étapes, technologies et leurs interactions,
+  difficultés, limites, résultats qui justifient l'adoption).
+- **Prototype** : valide les points clés de l'architecture (découpage, communication interservices, sécurité,
+  hébergement, orchestration), documenté et facile à exécuter.
+- **CI/CD** : schématisé, conforme aux exigences de développement et de mise en production, aucune étape
+  manquante entre le développement et la production ; le POC intègre la plateforme conformément au processus décrit.
+- **Environnement** : managé (= géré par l'orchestrateur Kubernetes local), disponibilité et montée en charge démontrées.
+- **Indicateurs** : au moins 4 (fonctionnalité, performance, maintenabilité, fiabilité), mesurés, avec une analyse
+  qui met en évidence des axes de réduction de la dette technique.
+- **Tests** : processus formalisé (types, outils, sorties attendues, conformité réglementaire, parties prenantes),
+  au moins 2 types appliqués avec succès.
+- **Remédiation** : actions priorisées et justifiées contre les risques critiques du parc applicatif du SI,
+  au moins 2 bonnes pratiques de sécurité dans le POC.
+- **Compétences** : recensées, expertises à acquérir, action de formation détaillée (pas seulement un intitulé).
+- **Présentation** : schémas lisibles, démo préparée, vocabulaire précis.
 
 ## Stack
 Java 21 / Spring Boot 3.5, Maven, React (npm), PostgreSQL 17, Kafka 4.1 (KRaft), Keycloak 26, nginx,
-Prometheus/Grafana, GitHub Actions. Dev local : Docker Compose. Plus tard : Minikube + Argo CD.
+Prometheus/Grafana, GitHub Actions. Qualité et sécurité : JaCoCo, SonarQube Community, gitleaks, Trivy,
+OWASP ZAP. Dev local : Docker Compose. Plus tard : Minikube + Argo CD.
 
 ## Commandes
 ```bash
@@ -32,6 +51,7 @@ docker compose up -d --build       # démarre la stack
 ./scripts/demo-notif.sh            # démo back-notif (US3/US4), à travers back-troc et Kafka
 cd services/back-troc && ./mvnw verify   # unitaires + intégration (Testcontainers, Docker requis) + JaCoCo ≥ 80 %
 cd services/back-notif && ./mvnw verify  # idem pour back-notif
+./scripts/sonar-analyse.sh         # démarre SonarQube (profil qualite) et analyse les deux services
 ```
 Les fonctions communes des démos (jetons, appels HTTP) sont dans `scripts/lib/demo-commun.sh`.
 Poste de dev sous Windows + Git Bash :
@@ -91,25 +111,49 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
 - Tests unitaires `*Test.java` (Surefire), tests d'intégration `*IT.java` (Failsafe).
 - Actuator sur le port 8081, jamais exposé par nginx.
 
+## Observabilité
+- **Métriques** : Prometheus (`infra/prometheus/prometheus.yml`) scrape `prometheus`, `keycloak:9000/metrics`,
+  `back-troc:8081/actuator/prometheus` et `back-notif:8081/actuator/prometheus`, sur le réseau `monitoring`.
+  Grafana (`127.0.0.1:3000`) a Prometheus en source de données provisionnée.
+- **Logs** : JSON au format ECS (`logging.structured.format.console: ecs`) dans les deux services,
+  prêts pour un agrégateur.
+- **À faire** : tableau de bord Grafana (latence p95, taux d'erreurs, `notifications_creees_total`, DLQ).
+
 ## Décisions d'architecture
 - **DRY : dans chaque service et dans la CI, pas entre services.** La sécurité (JWT Keycloak, rôles,
   401/403) et le gestionnaire d'erreurs ProblemDetail sont **dupliqués volontairement** dans back-troc et
   back-notif : chaque microservice se construit, se versionne et se déploie seul, sans bibliothèque commune
   qui les lierait. DRY est appliqué à l'intérieur de chaque service (mesuré par la duplication Sonar) et dans
   la CI (workflow réutilisable `.github/workflows/_service-maven.yml`).
+- **SonarQube Community en conteneur, pas SonarCloud** : le POC n'utilise aucun service cloud et le code
+  du dépôt privé ne sort pas de l'infrastructure (CI comprise). En local : service `sonarqube` (profil Compose
+  `qualite`, base `sonar` dans l'instance PostgreSQL unique). En CI : conteneur éphémère. Le même script
+  `scripts/sonar-analyse.sh` sert aux deux. Le poste n'a que 7,9 Go de RAM : lancer SonarQube stack arrêtée.
+- **gitleaks dans un workflow séparé** (`securite.yml`, chaque push et chaque PR, tout le dépôt) : dans le
+  workflow réutilisable, il tournerait deux fois et ignorerait les changements hors de `services/`.
 
 ## Limites connues (à reprendre dans le plan de remédiation)
 - **Annonce masquée encore visible dans les notifications.** Quand un modérateur masque une annonce (US5),
   les notifications déjà créées par back-notif gardent son titre : un titre inapproprié reste visible.
   Correctif prévu : back-troc publie un événement `troc.annonce-masquee`, consommé par back-notif pour
   masquer ou supprimer les notifications concernées. Accepté pour le POC (KISS).
+- **Client Keycloak `pme-tests` (flux password, jetons de 15 min).** Client de test (démos, ZAP, JMeter) qui
+  utilise le flux « Resource Owner Password Credentials », déconseillé par OAuth 2.1, avec une durée de jeton
+  portée à 15 min pour qu'un scan ZAP ne s'interrompe pas. **À supprimer en production** (piste de
+  remédiation) : seul le front public avec PKCE reste.
 
 ## État
-Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo,
-back-troc (US1/US2/US5 : code, 45 tests unitaires + 2 tests d'intégration Testcontainers, couverture 100 %,
-image Docker non-root, service Compose, `demo-troc.sh`),
-back-notif (US3/US4 : 45 tests unitaires + 2 tests d'intégration Testcontainers, couverture 99,6 %, DLQ,
-image Docker non-root, service Compose, `demo-notif.sh`),
+Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo, Prometheus/Grafana
+(scrape des 4 cibles), logs JSON ECS,
+back-troc (US1/US2/US5, tests unitaires + intégration Testcontainers, image non-root, `demo-troc.sh`),
+back-notif (US3/US4, idem, DLQ, `demo-notif.sh`),
 CI : workflow réutilisable `_service-maven.yml` appelé par `back-troc.yml` et `back-notif.yml`.
-À faire : front React, pipeline CI/CD complet (SonarCloud, Trivy, ZAP),
-Minikube + Argo CD, tests de charge JMeter, plan de remédiation (dont `troc.annonce-masquee`).
+En cours (branche `feat/pipeline-securite`) : gitleaks, SonarQube, Trivy, ZAP, `docs/`.
+
+À faire, par priorité :
+1. Pipeline qualité et sécurité (gitleaks, SonarQube + quality gate, Trivy fs et image, ZAP) et `docs/`.
+2. Minikube + Argo CD (publication des images sur GHCR, déploiement, disponibilité et montée en charge).
+3. Tests de charge JMeter (indicateur performance).
+4. Tableau de bord Grafana.
+5. Front React (les scripts de démo montrent déjà les US de bout en bout).
+6. Plan de remédiation ISO/IEC 27002 (dont `troc.annonce-masquee` et la suppression de `pme-tests`).
