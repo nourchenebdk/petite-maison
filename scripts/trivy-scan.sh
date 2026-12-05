@@ -29,20 +29,22 @@ fi
 # - dépôt Maven local en lecture seule : Trivy y lit les POM des dépendances au lieu d'interroger
 #   Maven Central pour chacune (qui renvoie 429 et bloque l'IP au-delà d'un certain volume).
 #   Il est rempli par ./mvnw (en CI : dependency:go-offline juste avant).
+#   --offline-scan : Trivy n'interroge jamais Maven Central (en CI, le 2e scan était bloqué en 429).
 trivy() {
   docker run --rm -v trivy-cache:/root/.cache/trivy -v "$racine:/src" -v "$m2:/root/.m2:ro" \
     -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" "$@"
 }
 if [[ "$type" == fs ]]; then cible="/src/services/$service"; else cible="petite-maison/$service:${IMAGE_TAG:-local}"; fi
 exceptions=(); [[ -f "services/$service/.trivyignore" ]] && exceptions=(--ignorefile "/src/services/$service/.trivyignore")
+hors_ligne=(); [[ "$type" == fs ]] && hors_ligne=(--offline-scan)
 
 echo "== Trivy $type : $cible"
-trivy "$type" --scanners vuln --severity HIGH,CRITICAL "${exceptions[@]}" --show-suppressed \
+trivy "$type" --scanners vuln "${hors_ligne[@]}" --severity HIGH,CRITICAL "${exceptions[@]}" --show-suppressed \
   --format json --output "/src/rapports/trivy/$nom.json" "$cible"
 trivy convert --format table --show-suppressed --output "/src/rapports/trivy/$nom.txt" "/src/rapports/trivy/$nom.json"
 trivy convert --format sarif --output "/src/rapports/trivy/$nom.sarif" "/src/rapports/trivy/$nom.json"
 cat "rapports/trivy/$nom.txt"
 
 echo "== Seuil bloquant : CRITICAL corrigeable (hors risques acceptés de .trivyignore)"
-trivy "$type" --scanners vuln --skip-db-update --severity CRITICAL --ignore-unfixed "${exceptions[@]}" \
+trivy "$type" --scanners vuln "${hors_ligne[@]}" --skip-db-update --severity CRITICAL --ignore-unfixed "${exceptions[@]}" \
   --exit-code 1 --format table "$cible"
