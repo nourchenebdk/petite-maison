@@ -67,6 +67,10 @@ Poste de dev sous Windows + Git Bash (7,9 Go de RAM) :
   il casse les chemins de fichiers temporaires passés à curl.
 - Corps JSON accentués envoyés à curl par stdin (`--data-binary @-`) : en argument, ils sont transcodés
   dans la page de code Windows et ne sont plus de l'UTF-8 valide.
+- **Compose et Minikube ne tournent jamais en même temps** (même VM Docker de 5 Go, `.wslconfig`) :
+  `docker compose --profile qualite stop` avant Minikube, `minikube stop` avant Compose. Les scripts
+  Minikube vérifient que la stack Compose est arrêtée et s'arrêtent sinon.
+- Minikube 1.39 et kubectl 1.37 installés par winget (le kubectl 1.32 de Docker Desktop est trop ancien).
 
 ## back-troc (services/back-troc)
 - Package `fr.petitemaison.troc` : `annonce` (entité, service, contrôleur, dto), `securite`, `evenement`, `erreur`.
@@ -168,18 +172,24 @@ Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo
 back-troc (US1/US2/US5, tests unitaires + intégration Testcontainers, image non-root, `demo-troc.sh`),
 back-notif (US3/US4, idem, DLQ, `demo-notif.sh`),
 CI : workflow réutilisable `_service-maven.yml` appelé par `back-troc.yml` et `back-notif.yml`.
-En cours (branche `feat/pipeline-securite`) : gitleaks, SonarQube (local + CI), Trivy (fs + image), ZAP
-(`dast.yml`), `docs/pipeline.md`, `docs/indicateurs.md`, `docs/securite/resultats-scans.md`, `docs/api/openapi.yaml`.
-Résultats Trivy image et ZAP à reporter depuis les artifacts de la CI.
+Pipeline qualité et sécurité (PR #3, fusionnée le 2026-12-05) : gitleaks (`securite.yml`), SonarQube
+(local + CI, quality gate verte), Trivy fs + image (0 active, T1 accepté), ZAP + démos de bout en bout
+(`dast.yml`, vert en CI : 0 alerte élevée, alertes restantes propres à Keycloak), `docs/pipeline.md`,
+`docs/indicateurs.md`, `docs/securite/resultats-scans.md`, `docs/api/openapi.yaml`.
+Pièges CI connus :
+- Maven Central renvoie 429 au-delà d'un certain volume : Trivy fs tourne en `--offline-scan` sur `~/.m2`
+  (rempli par `dependency:go-offline`). Un 429 de Maven lui-même est transitoire : relancer le job.
+- Un script lancé par la CI doit être exécutable dans Git : `git update-index --chmod=+x` (Windows ne
+  l'enregistre pas).
 
 À faire, par priorité :
-1. Pipeline qualité et sécurité (gitleaks, SonarQube + quality gate, Trivy fs et image, ZAP) et `docs/`.
-2. Minikube + Argo CD (publication des images sur GHCR, déploiement, disponibilité et montée en charge).
-   **Poste à 7,9 Go de RAM, WSL2/Docker limité à 5 Go (`.wslconfig`)** : dimensionner au plus juste
+1. Minikube + Argo CD (publication des images sur GHCR, déploiement, disponibilité et montée en charge).
+   **Poste à 7,9 Go de RAM. `.wslconfig` à 5 Go prévu mais pas encore créé (Docker à 3,8 Go)** :
+   Minikube impossible sans lui. Dimensionner au plus juste
    (requests/limits des pods ; JVM Spring avec `-XX:MaxRAMPercentage` et limite ~384 Mi ; Kafka KRaft avec
    `KAFKA_HEAP_OPTS` réduit ; Keycloak avec heap réduite) ; Minikube sur le driver docker, pas de SonarQube
    en même temps ; montée en charge démontrée avec peu de réplicas (HPA 1 → 2).
-3. Tests de charge JMeter (indicateur performance).
-4. Tableau de bord Grafana.
-5. Front React (les scripts de démo montrent déjà les US de bout en bout).
-6. Plan de remédiation ISO/IEC 27002 (dont `troc.annonce-masquee` et la suppression de `pme-tests`).
+2. Tests de charge JMeter (indicateur performance).
+3. Tableau de bord Grafana.
+4. Front React (les scripts de démo montrent déjà les US de bout en bout).
+5. Plan de remédiation ISO/IEC 27002 (dont `troc.annonce-masquee` et la suppression de `pme-tests`).
