@@ -52,11 +52,17 @@ docker compose up -d --build       # démarre la stack
 cd services/back-troc && ./mvnw verify   # unitaires + intégration (Testcontainers, Docker requis) + JaCoCo ≥ 80 %
 cd services/back-notif && ./mvnw verify  # idem pour back-notif
 ./scripts/sonar-analyse.sh         # démarre SonarQube (profil qualite) et analyse les deux services
+./scripts/trivy-scan.sh fs services/back-troc back-troc-fs   # ou : image petite-maison/back-troc:local NOM
+./scripts/zap-scan.sh              # DAST (stack démarrée + comptes de démo)
 ```
 Les fonctions communes des démos (jetons, appels HTTP) sont dans `scripts/lib/demo-commun.sh`.
-Poste de dev sous Windows + Git Bash :
-- JDK 21 Temurin installé (winget) mais pas par défaut (Java 25) :
-  `export JAVA_HOME="/c/Program Files/Eclipse Adoptium/jdk-21.0.13.10002-hotspot"` avant `./mvnw`.
+La CI appelle ces mêmes scripts (`_service-maven.yml`, `securite.yml`, `dast.yml`) ; rapports dans `rapports/` (ignoré).
+Poste de dev sous Windows + Git Bash (7,9 Go de RAM) :
+- JDK 21 Temurin (MSI winget) : `export JAVA_HOME="/c/Program Files/Eclipse Adoptium/jdk-21.0.13.10002-hotspot"`
+  avant `./mvnw`.
+- **Avast inspecte le TLS** (certificat « Avast Web/Mail Shield Root ») : Java a besoin de
+  `MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`, et les conteneurs (docker build des services,
+  Trivy, apk/wget) échouent tant que l'analyse HTTPS d'Avast est active. La CI n'est pas concernée.
 - `MSYS_NO_PATHCONV=1` uniquement sur les commandes `docker exec` (chemins Linux) ; exporté globalement,
   il casse les chemins de fichiers temporaires passés à curl.
 - Corps JSON accentués envoyés à curl par stdin (`--data-binary @-`) : en argument, ils sont transcodés
@@ -141,6 +147,13 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
   utilise le flux « Resource Owner Password Credentials », déconseillé par OAuth 2.1, avec une durée de jeton
   portée à 15 min pour qu'un scan ZAP ne s'interrompe pas. **À supprimer en production** (piste de
   remédiation) : seul le front public avec PKCE reste.
+- **Spring Boot 3.5.16 = dernière 3.5, fin du support open source.** Correctifs de sécurité forcés dans les
+  deux `pom.xml` (Tomcat, Jackson, pilote PostgreSQL, lz4-java, snappy-java) : à retirer après la migration
+  vers Spring Boot 4. `spring-webmvc` 6.2.19 garde 2 CVE CRITICAL (correctif en 7.0.9 seulement), non
+  exploitables ici (ni XsltView ni SSE) : décision en attente (constat T1 de `docs/securite/resultats-scans.md`).
+- **Règle Sonar `java:S4502` (CSRF désactivé)** : 2 constats de gravité haute par service, qui font échouer la
+  quality gate. Non exploitable (API sans état, jeton Bearer en en-tête) : décision en attente (constat S1).
+  Ne pas masquer ce constat sans décision explicite.
 
 ## État
 Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo, Prometheus/Grafana
@@ -148,7 +161,9 @@ Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo
 back-troc (US1/US2/US5, tests unitaires + intégration Testcontainers, image non-root, `demo-troc.sh`),
 back-notif (US3/US4, idem, DLQ, `demo-notif.sh`),
 CI : workflow réutilisable `_service-maven.yml` appelé par `back-troc.yml` et `back-notif.yml`.
-En cours (branche `feat/pipeline-securite`) : gitleaks, SonarQube, Trivy, ZAP, `docs/`.
+En cours (branche `feat/pipeline-securite`) : gitleaks, SonarQube (local + CI), Trivy (fs + image), ZAP
+(`dast.yml`), `docs/pipeline.md`, `docs/indicateurs.md`, `docs/securite/resultats-scans.md`, `docs/api/openapi.yaml`.
+Résultats Trivy image et ZAP à reporter depuis les artifacts de la CI.
 
 À faire, par priorité :
 1. Pipeline qualité et sécurité (gitleaks, SonarQube + quality gate, Trivy fs et image, ZAP) et `docs/`.
