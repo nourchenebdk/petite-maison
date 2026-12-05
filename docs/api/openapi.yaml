@@ -1,0 +1,257 @@
+# Contrat de l'API publique (derrière nginx, https://localhost), écrit à la main.
+# Sert au scan DAST authentifié (OWASP ZAP, .github/workflows/dast.yml) et de documentation.
+# Pas de springdoc dans les services : il ajouterait une dépendance et une route exposée
+# (toute route non listée ici est refusée par les services). À tenir à jour avec les contrôleurs.
+openapi: 3.0.3
+info:
+  title: La Petite Maison de l'Épouvante — API troc et notifications
+  version: 0.1.0
+  description: >
+    back-troc (US1 publier, US2 lister et consulter, US5 modérer) et
+    back-notif (US3 centres d'intérêt, US4 notifications). Jeton JWT Keycloak
+    (audience pme-api), rôles membre et moderateur. Erreurs au format ProblemDetail (RFC 9457).
+servers:
+  - url: https://localhost
+security:
+  - jeton: []
+tags:
+  - name: troc
+    description: back-troc
+  - name: notifications
+    description: back-notif
+
+paths:
+  /api/troc/annonces:
+    post:
+      tags: [troc]
+      summary: US1 — publier une annonce (membre)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NouvelleAnnonce" }
+      responses:
+        "201":
+          description: Annonce publiée
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AnnonceVue" }
+        "400": { $ref: "#/components/responses/Probleme" }
+        "401": { $ref: "#/components/responses/Probleme" }
+        "403": { $ref: "#/components/responses/Probleme" }
+    get:
+      tags: [troc]
+      summary: US2 — lister les annonces publiées, les plus récentes d'abord (membre)
+      parameters:
+        - name: categorie
+          in: query
+          schema: { $ref: "#/components/schemas/Categorie" }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Taille"
+      responses:
+        "200":
+          description: Page d'annonces (50 au maximum)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageAnnonces" }
+        "400": { $ref: "#/components/responses/Probleme" }
+        "401": { $ref: "#/components/responses/Probleme" }
+
+  /api/troc/annonces/{id}:
+    get:
+      tags: [troc]
+      summary: US2 — consulter une annonce publiée (membre)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Annonce
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AnnonceVue" }
+        "401": { $ref: "#/components/responses/Probleme" }
+        "404": { $ref: "#/components/responses/Probleme" }
+
+  /api/troc/annonces/{id}/masquer:
+    patch:
+      tags: [troc]
+      summary: US5 — masquer une annonce (moderateur)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DemandeMasquage" }
+      responses:
+        "200":
+          description: Annonce masquée
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AnnonceVue" }
+        "401": { $ref: "#/components/responses/Probleme" }
+        "403": { $ref: "#/components/responses/Probleme" }
+        "404": { $ref: "#/components/responses/Probleme" }
+
+  /api/notifications/interets:
+    get:
+      tags: [notifications]
+      summary: US3 — mes catégories suivies (membre)
+      responses:
+        "200":
+          description: Centres d'intérêt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CentresInteret" }
+        "401": { $ref: "#/components/responses/Probleme" }
+    put:
+      tags: [notifications]
+      summary: US3 — remplacer mes catégories suivies (membre)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CentresInteret" }
+      responses:
+        "200":
+          description: Centres d'intérêt enregistrés
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CentresInteret" }
+        "400": { $ref: "#/components/responses/Probleme" }
+        "401": { $ref: "#/components/responses/Probleme" }
+
+  /api/notifications:
+    get:
+      tags: [notifications]
+      summary: US4 — mes notifications, les plus récentes d'abord (membre)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Taille"
+      responses:
+        "200":
+          description: Page de notifications (50 au maximum)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageNotifications" }
+        "400": { $ref: "#/components/responses/Probleme" }
+        "401": { $ref: "#/components/responses/Probleme" }
+
+  /api/notifications/{id}/lue:
+    patch:
+      tags: [notifications]
+      summary: US4 — marquer une de mes notifications comme lue (membre)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Notification lue
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationVue" }
+        "401": { $ref: "#/components/responses/Probleme" }
+        "404": { $ref: "#/components/responses/Probleme" }
+
+components:
+  securitySchemes:
+    jeton:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Taille:
+      name: taille
+      in: query
+      schema: { type: integer, minimum: 1, default: 20 }
+
+  responses:
+    Probleme:
+      description: Erreur (ProblemDetail, sans trace technique)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/ProblemDetail" }
+
+  schemas:
+    Categorie:
+      type: string
+      enum: [FIGURINE, BD, BLURAY_DVD, JEU_DE_SOCIETE, LIVRE, AFFICHE, AUTRE]
+    TypeAnnonce:
+      type: string
+      enum: [ECHANGE, DON]
+    NouvelleAnnonce:
+      type: object
+      required: [titre, description, categorie, type]
+      properties:
+        titre: { type: string, minLength: 3, maxLength: 100, example: "Figurine Chucky 1988" }
+        description: { type: string, maxLength: 2000, example: "Bon état, boîte d'origine." }
+        categorie: { $ref: "#/components/schemas/Categorie" }
+        type: { $ref: "#/components/schemas/TypeAnnonce" }
+    DemandeMasquage:
+      type: object
+      properties:
+        motif: { type: string, maxLength: 500, example: "Contenu inapproprié" }
+    AnnonceVue:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        titre: { type: string }
+        description: { type: string }
+        categorie: { $ref: "#/components/schemas/Categorie" }
+        type: { $ref: "#/components/schemas/TypeAnnonce" }
+        statut: { type: string, enum: [PUBLIEE, MASQUEE] }
+        auteurPseudo: { type: string }
+        publieeLe: { type: string, format: date-time }
+        masqueeLe: { type: string, format: date-time }
+        motifMasquage: { type: string }
+    PageAnnonces:
+      type: object
+      properties:
+        contenu: { type: array, items: { $ref: "#/components/schemas/AnnonceVue" } }
+        page: { type: integer }
+        taille: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+    CentresInteret:
+      type: object
+      required: [categories]
+      properties:
+        categories: { type: array, items: { $ref: "#/components/schemas/Categorie" } }
+    NotificationVue:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        annonceId: { type: string, format: uuid }
+        titre: { type: string }
+        categorie: { $ref: "#/components/schemas/Categorie" }
+        type: { $ref: "#/components/schemas/TypeAnnonce" }
+        creeeLe: { type: string, format: date-time }
+        lue: { type: boolean }
+        lueLe: { type: string, format: date-time }
+    PageNotifications:
+      type: object
+      properties:
+        contenu: { type: array, items: { $ref: "#/components/schemas/NotificationVue" } }
+        page: { type: integer }
+        taille: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+    ProblemDetail:
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }

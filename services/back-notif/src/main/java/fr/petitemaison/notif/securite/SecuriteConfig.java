@@ -30,7 +30,9 @@ public class SecuriteConfig {
     /**
      * Actuator : servi uniquement sur le port de management 8081 (jamais routé par nginx,
      * qui renvoie 404 sur /actuator). Seuls health et prometheus sont exposés.
+     * CSRF désactivé : voir {@link #securiteApi} (même justification, réseau interne en plus).
      */
+    @SuppressWarnings("java:S4502") // risque accepté, constat S1 de docs/securite/resultats-scans.md
     @Bean
     @Order(1)
     SecurityFilterChain securiteActuator(HttpSecurity http) throws Exception {
@@ -42,6 +44,16 @@ public class SecuriteConfig {
                 .build();
     }
 
+    /**
+     * API : jeton JWT obligatoire, rôles Keycloak.
+     * <p>
+     * CSRF désactivé (règle Sonar java:S4502 examinée, constat S1 accepté) : l'API est sans état et
+     * n'authentifie que par le jeton de l'en-tête {@code Authorization: Bearer}, qu'un navigateur n'ajoute
+     * jamais de lui-même à une requête forgée par un autre site. Aucun cookie ni session : pas de vecteur
+     * CSRF (recommandation OWASP, CSRF Prevention Cheat Sheet). À réactiver si l'authentification passe
+     * un jour par cookie.
+     */
+    @SuppressWarnings("java:S4502") // risque accepté, constat S1 de docs/securite/resultats-scans.md
     @Bean
     @Order(2)
     SecurityFilterChain securiteApi(HttpSecurity http, ObjectMapper json) throws Exception {

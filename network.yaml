@@ -6,9 +6,18 @@
 #   backend    : données et messaging — INTERNE, aucune sortie vers Internet,
 #                injoignable depuis nginx
 #   monitoring : Prometheus/Grafana + services exposant des métriques
+#   qualite    : SonarQube seul (profil Compose "qualite"), pour publier son port
+#                sur 127.0.0.1 sans le rattacher à frontend
 #
 # Principe : un conteneur ne voit que les réseaux auxquels il est rattaché
-# (moindre privilège). Ex : nginx ne peut PAS joindre PostgreSQL ni Kafka.
+# (moindre privilège). Ex : nginx ne peut PAS joindre PostgreSQL ni Kafka,
+# ni SonarQube.
+#
+# Un port publié sur l'hôte ne fonctionne pas sur un réseau "internal" : un
+# conteneur qui publie un port (Grafana, SonarQube) a donc besoin d'un réseau
+# non interne en plus. Grafana utilise frontend ; SonarQube a son propre réseau,
+# qualite, où il est seul : aucun autre conteneur ne peut le joindre par là.
+#
 # Équivalent Kubernetes : Services + NetworkPolicies.
 # =============================================================================
 networks:
@@ -23,3 +32,6 @@ networks:
     name: pme-monitoring
     driver: bridge
     internal: true
+  qualite:
+    name: pme-qualite
+    driver: bridge

@@ -4,7 +4,10 @@
 #
 # Règles appliquées :
 #  - AUCUN secret en dur : tout vient de .env (non versionné, cf. .env.example)
-#  - Un seul point d'entrée exposé : nginx (80/443). Grafana uniquement en local.
+#  - Un seul point d'entrée exposé : nginx (80/443). Grafana et SonarQube uniquement
+#    en local (127.0.0.1).
+#  - SonarQube ne démarre qu'à la demande (profil "qualite") :
+#      docker compose --profile qualite up -d sonarqube   (ou ./scripts/sonar-analyse.sh)
 #  - Segmentation réseau : cf. network.yaml
 #  - Conteneurs durcis : no-new-privileges, limites mémoire, healthchecks
 # =============================================================================
@@ -29,6 +32,7 @@ services:
       - "443:443"
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infra/nginx/entetes-communs.conf:/etc/nginx/entetes-communs.conf:ro
       - ./infra/nginx/certs:/etc/nginx/certs:ro
     networks: [frontend]
     depends_on:
@@ -84,6 +88,7 @@ services:
       KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       TROC_DB_PASSWORD: ${TROC_DB_PASSWORD:?à définir dans .env}
       NOTIF_DB_PASSWORD: ${NOTIF_DB_PASSWORD:?à définir dans .env}
+      SONAR_DB_PASSWORD: ${SONAR_DB_PASSWORD:?à définir dans .env (./scripts/init-local.sh)}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/postgres/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
@@ -246,8 +251,45 @@ services:
 
   # front      : React (build npm) servi par nginx
 
+  # ------------------------------------------------------------- Qualité ---
+  # SonarQube Community : analyse statique (bugs, vulnérabilités, duplication, dette).
+  # Profil "qualite" : ne démarre qu'à la demande (KISS). Analyse : ./scripts/sonar-analyse.sh
+  # Une seule base de données : base "sonar" et compte "sonar" dans l'instance PostgreSQL commune.
+  sonarqube:
+    <<: *hardening
+    image: sonarqube:26.12.0.136340-community
+    profiles: [qualite]
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://postgres:5432/sonar
+      SONAR_JDBC_USERNAME: sonar
+      SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD:?à définir dans .env (./scripts/init-local.sh)}
+      SONAR_TELEMETRY_ENABLE: "false"
+    volumes:
+      - sonar-data:/opt/sonarqube/data          # index Elasticsearch embarqué
+      - sonar-extensions:/opt/sonarqube/extensions
+    ports:
+      - "127.0.0.1:9000:9000"   # local uniquement, jamais exposé publiquement
+    # backend : PostgreSQL uniquement (Sonar n'en a pas d'autre usage) ;
+    # qualite : réseau non interne, nécessaire au port publié, où Sonar est seul.
+    # Ni frontend (nginx ne doit pas le joindre) ni monitoring.
+    networks: [backend, qualite]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9000/api/system/status | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { memory: 3g }   # 3 JVM : web, compute engine, Elasticsearch
+
 volumes:
   pgdata:
   kafka-data:
   prometheus-data:
   grafana-data:
+  sonar-data:
+  sonar-extensions:

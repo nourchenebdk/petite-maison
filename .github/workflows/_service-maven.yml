@@ -1,7 +1,15 @@
-# Workflow réutilisable (DRY dans la CI) : vérification d'un service Spring Boot / Maven.
-# Tests unitaires (*Test), tests d'intégration Testcontainers (*IT) sur PostgreSQL et Kafka
-# réels, puis contrôle de couverture JaCoCo (seuil défini dans le pom.xml du service).
-# Appelé par back-troc.yml et back-notif.yml.
+# Workflow réutilisable (DRY dans la CI) : qualité et sécurité d'un service Spring Boot / Maven.
+# Appelé par back-troc.yml et back-notif.yml. Deux jobs en parallèle :
+#
+#  qualite : tests unitaires (*Test) et d'intégration Testcontainers (*IT) sur PostgreSQL et Kafka réels,
+#            seuil de couverture JaCoCo (pom.xml), puis analyse SonarQube (conteneur éphémère) avec
+#            attente de la quality gate « Petite Maison » (couverture, duplication = mesure de DRY,
+#            maintenabilité, fiabilité, sécurité ; seuils : docs/indicateurs.md).
+#  securite : Trivy sur les dépendances Maven, construction de l'image Docker, Trivy sur l'image.
+#             Échec sur toute vulnérabilité CRITICAL corrigeable.
+#
+# Les scripts sont ceux du poste de dev (scripts/sonar-analyse.sh, scripts/trivy-scan.sh) : la CI
+# exécute exactement ce qu'un développeur lance en local. Schéma complet : docs/pipeline.md.
 name: service-maven
 
 on:
@@ -15,14 +23,24 @@ on:
 permissions:
   contents: read
 
+# bash avec pipefail : un échec avant un "| tee" fait échouer l'étape
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  verify:
-    name: mvnw verify (tests + couverture)
+  qualite:
+    name: tests, couverture et SonarQube
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: services/${{ inputs.service }}
+    timeout-minutes: 30
+    services:
+      # même version que le service Compose "sonarqube" ; base H2 embarquée : jetable, rien à configurer
+      sonarqube:
+        image: sonarqube:26.12.0.136340-community
+        env:
+          SONAR_TELEMETRY_ENABLE: "false"
+        ports:
+          - 9000:9000
     steps:
       - uses: actions/checkout@v5
 
@@ -35,9 +53,20 @@ jobs:
 
       # Docker est disponible sur ubuntu-latest : Testcontainers l'utilise directement
       - name: Tests unitaires, tests d'intégration et seuil de couverture
+        working-directory: services/${{ inputs.service }}
         run: ./mvnw -B verify
 
-      - name: Rapports de tests et de couverture
+      # mot de passe admin aléatoire, propre à ce job (le conteneur est détruit à la fin)
+      - name: Analyse SonarQube et quality gate
+        env:
+          SONAR_URL: http://localhost:9000
+        run: |
+          SONAR_ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -d '/+=')Aa1-"
+          echo "::add-mask::$SONAR_ADMIN_PASSWORD"
+          export SONAR_ADMIN_PASSWORD
+          ./scripts/sonar-analyse.sh --sans-build "${{ inputs.service }}" | tee sonar-mesures.txt
+
+      - name: Rapports de tests, de couverture et mesures Sonar
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -46,4 +75,65 @@ jobs:
             services/${{ inputs.service }}/target/surefire-reports/
             services/${{ inputs.service }}/target/failsafe-reports/
             services/${{ inputs.service }}/target/site/jacoco/
+            sonar-mesures.txt
           retention-days: 14
+
+  securite:
+    name: Trivy (dépendances et image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write   # envoi SARIF vers l'onglet Security (dépôt public uniquement)
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: services/${{ inputs.service }}/pom.xml
+
+      # remplit ~/.m2 : Trivy y lit les POM au lieu d'interroger Maven Central dépendance par dépendance
+      - name: Résolution des dépendances Maven
+        working-directory: services/${{ inputs.service }}
+        run: ./mvnw -B -q dependency:go-offline
+
+      - name: Trivy — dépendances Maven (pom.xml)
+        run: ./scripts/trivy-scan.sh fs "${{ inputs.service }}"
+
+      # Étape à venir (Minikube + Argo CD) : publication de l'image sur GHCR après ce contrôle
+      - name: Construction de l'image Docker
+        if: success() || failure()
+        run: docker build -t "petite-maison/${{ inputs.service }}:ci" "services/${{ inputs.service }}"
+
+      - name: Trivy — image Docker
+        if: success() || failure()
+        env:
+          IMAGE_TAG: ci
+        run: ./scripts/trivy-scan.sh image "${{ inputs.service }}"
+
+      - name: Rapports Trivy (txt, json, sarif)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-${{ inputs.service }}
+          path: rapports/trivy/
+          retention-days: 14
+
+      # GitHub Code Scanning n'est gratuit que pour un dépôt public : sinon, les artifacts ci-dessus suffisent.
+      # Un envoi par rapport : GitHub refuse deux analyses du même outil dans une même catégorie.
+      - name: SARIF vers l'onglet Security (dépendances)
+        if: always() && !github.event.repository.private && hashFiles(format('rapports/trivy/{0}-fs.sarif', inputs.service)) != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: rapports/trivy/${{ inputs.service }}-fs.sarif
+          category: trivy-fs-${{ inputs.service }}
+
+      - name: SARIF vers l'onglet Security (image)
+        if: always() && !github.event.repository.private && hashFiles(format('rapports/trivy/{0}-image.sarif', inputs.service)) != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: rapports/trivy/${{ inputs.service }}-image.sarif
+          category: trivy-image-${{ inputs.service }}

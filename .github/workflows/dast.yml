@@ -1,0 +1,71 @@
+# DAST : la plateforme complète tourne dans la CI (Docker Compose), puis OWASP ZAP l'attaque à
+# travers nginx en HTTPS, comme un vrai client. Avant ZAP, les scripts de démo servent de tests
+# de bout en bout (US1 à US5, à travers Keycloak, nginx, les deux services et Kafka).
+# Échec : un test de bout en bout qui échoue, ou une alerte ZAP de risque élevé.
+# Séparé des workflows des services : il a besoin de toute la stack (environ 10 min).
+name: dast
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dast-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  zap:
+    name: tests de bout en bout et OWASP ZAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      # .env aux mots de passe aléatoires et certificat TLS, propres à ce job
+      - name: Préparation (.env, certificat TLS)
+        run: ./scripts/init-local.sh
+
+      - name: Démarrage de la stack
+        run: docker compose up -d --build
+
+      - name: Attente des services (healthchecks)
+        run: |
+          for _ in $(seq 1 60); do
+            etats="$(for s in keycloak back-troc back-notif; do
+                       docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q "$s")"; done)"
+            [[ "$(grep -c '^healthy$' <<<"$etats")" == 3 ]] && { echo "services prêts"; exit 0; }
+            sleep 10
+          done
+          docker compose ps; exit 1
+
+      - name: Comptes de démo (Keycloak)
+        run: ./scripts/create-demo-users.sh
+
+      - name: Tests de bout en bout back-troc (US1, US2, US5)
+        run: ./scripts/demo-troc.sh
+
+      - name: Tests de bout en bout back-notif (US3, US4, via Kafka)
+        run: ./scripts/demo-notif.sh
+
+      - name: OWASP ZAP (baseline + API authentifiée)
+        run: ./scripts/zap-scan.sh
+
+      - name: Rapports ZAP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports-zap
+          path: rapports/zap/
+          retention-days: 14
+
+      - name: Journaux des conteneurs (en cas d'échec)
+        if: failure()
+        run: docker compose logs --no-color --tail 200

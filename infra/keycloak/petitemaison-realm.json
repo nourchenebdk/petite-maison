@@ -73,6 +73,9 @@
       "publicClient": true,
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": true,
+      "attributes": {
+        "access.token.lifespan": "900"
+      },
       "protocolMappers": [
         {
           "name": "audience-pme-api",
