@@ -2,17 +2,16 @@
 name: back-notif
 
 on:
+  # tout push (branche de fonctionnalité comme main) : les checks apparaissent aussi sur la PR,
+  # sans seconde exécution sur l'événement pull_request
   push:
-    branches: [main]
     paths:
       - "services/back-notif/**"
       - ".github/workflows/back-notif.yml"
       - ".github/workflows/_service-maven.yml"
-  pull_request:
-    paths:
-      - "services/back-notif/**"
-      - ".github/workflows/back-notif.yml"
-      - ".github/workflows/_service-maven.yml"
+      - "scripts/sonar-analyse.sh"
+      - "scripts/trivy-scan.sh"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,6 +22,10 @@ concurrency:
 
 jobs:
   verify:
+    # le job securite du workflow réutilisable envoie les rapports SARIF (dépôt public)
+    permissions:
+      contents: read
+      security-events: write
     uses: ./.github/workflows/_service-maven.yml
     with:
       service: back-notif
