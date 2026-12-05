@@ -50,7 +50,8 @@ eleves=0
 for rapport in baseline api; do
   json="$dossier/$rapport.json"
   [[ -f "$json" ]] || echec "rapport $json absent"
-  compter() { grep -oE "\"riskcode\": ?\"$1\"" "$json" | wc -l | tr -d ' '; }
+  # "|| true" : grep sans résultat (0 alerte) sort en code 1, ce qui arrêterait le script (pipefail)
+  compter() { grep -oE "\"riskcode\": ?\"$1\"" "$json" | wc -l | tr -d ' ' || true; }
   printf '   %-9s élevé %s | moyen %s | faible %s | info %s  (alertes distinctes)\n' \
     "$rapport" "$(compter 3)" "$(compter 2)" "$(compter 1)" "$(compter 0)"
   eleves=$(( eleves + $(compter 3) ))
