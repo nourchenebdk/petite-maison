@@ -52,7 +52,7 @@ docker compose up -d --build       # démarre la stack
 cd services/back-troc && ./mvnw verify   # unitaires + intégration (Testcontainers, Docker requis) + JaCoCo ≥ 80 %
 cd services/back-notif && ./mvnw verify  # idem pour back-notif
 ./scripts/sonar-analyse.sh         # démarre SonarQube (profil qualite) et analyse les deux services
-./scripts/trivy-scan.sh fs services/back-troc back-troc-fs   # ou : image petite-maison/back-troc:local NOM
+./scripts/trivy-scan.sh fs back-troc   # ou : image back-troc ; risques acceptés : services/*/.trivyignore
 ./scripts/zap-scan.sh              # DAST (stack démarrée + comptes de démo)
 ```
 Les fonctions communes des démos (jetons, appels HTTP) sont dans `scripts/lib/demo-commun.sh`.
@@ -98,7 +98,10 @@ Poste de dev sous Windows + Git Bash (7,9 Go de RAM) :
 - Variables d'environnement : `NOTIF_DB_URL`, `NOTIF_DB_USER`, `NOTIF_DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`,
   `JWT_JWK_SET_URI`, `JWT_ISSUER_URI`, `JWT_AUDIENCE`.
 - nginx : la route `/api/notifications` est une regex `^/api/notifications(/|$)` (un préfixe avec barre finale
-  redirigeait la liste en 301).
+  redirigeait la liste en 301). `/api/troc` exact, toute autre adresse sous `/api` et, tant que le front n'est
+  pas livré, `/` répondent 404 `application/problem+json` (`location @introuvable`) : jamais de page HTML ni de
+  502. En-têtes communs (HSTS, CORP, Permissions-Policy) : `infra/nginx/entetes-communs.conf`, HSTS posé par
+  nginx seul (celui des services amont est masqué).
 
 ## Comptes de démo (Keycloak, e-mails @demo.local)
 | Compte | Rôle | Usage dans la démo | Mot de passe (.env) |
@@ -134,8 +137,9 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
 - **SonarQube Community en conteneur, pas SonarCloud** : le POC n'utilise aucun service cloud et le code
   du dépôt privé ne sort pas de l'infrastructure (CI comprise). En local : service `sonarqube` (profil Compose
   `qualite`, base `sonar` dans l'instance PostgreSQL unique). En CI : conteneur éphémère. Le même script
-  `scripts/sonar-analyse.sh` sert aux deux. Le poste n'a que 7,9 Go de RAM : lancer SonarQube stack arrêtée.
-- **gitleaks dans un workflow séparé** (`securite.yml`, chaque push et chaque PR, tout le dépôt) : dans le
+  `scripts/sonar-analyse.sh` sert aux deux. Poste à 7,9 Go de RAM (Docker limité à 5 Go) : lancer
+  SonarQube stack arrêtée.
+- **gitleaks dans un workflow séparé** (`securite.yml`, chaque push, PR comprises, tout le dépôt) : dans le
   workflow réutilisable, il tournerait deux fois et ignorerait les changements hors de `services/`.
 
 ## Limites connues (à reprendre dans le plan de remédiation)
@@ -150,10 +154,13 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
 - **Spring Boot 3.5.16 = dernière 3.5, fin du support open source.** Correctifs de sécurité forcés dans les
   deux `pom.xml` (Tomcat, Jackson, pilote PostgreSQL, lz4-java, snappy-java) : à retirer après la migration
   vers Spring Boot 4. `spring-webmvc` 6.2.19 garde 2 CVE CRITICAL (correctif en 7.0.9 seulement), non
-  exploitables ici (ni XsltView ni SSE) : décision en attente (constat T1 de `docs/securite/resultats-scans.md`).
-- **Règle Sonar `java:S4502` (CSRF désactivé)** : 2 constats de gravité haute par service, qui font échouer la
-  quality gate. Non exploitable (API sans état, jeton Bearer en en-tête) : décision en attente (constat S1).
-  Ne pas masquer ce constat sans décision explicite.
+  exploitables ici (ni XsltView ni SSE) : **risque accepté jusqu'au 2027-01-31** (`services/*/.trivyignore`,
+  constat T1 de `docs/securite/resultats-scans.md`). Remédiation prioritaire : migration vers Spring Boot 4.
+  Après l'expiration, Trivy refait échouer la CI : migrer ou renouveler la décision, jamais prolonger en silence.
+- **Règle Sonar `java:S4502` (CSRF désactivé)** : constat accepté (décision du 2026-12-05) par
+  `@SuppressWarnings("java:S4502")` justifié dans les deux `SecuriteConfig` (API sans état, jeton Bearer en
+  en-tête, aucun cookie). À réactiver si l'authentification passe par cookie. Tout autre constat de scan :
+  ne pas le masquer sans décision explicite de ma part.
 
 ## État
 Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo, Prometheus/Grafana
@@ -168,6 +175,10 @@ Résultats Trivy image et ZAP à reporter depuis les artifacts de la CI.
 À faire, par priorité :
 1. Pipeline qualité et sécurité (gitleaks, SonarQube + quality gate, Trivy fs et image, ZAP) et `docs/`.
 2. Minikube + Argo CD (publication des images sur GHCR, déploiement, disponibilité et montée en charge).
+   **Poste à 7,9 Go de RAM, WSL2/Docker limité à 5 Go (`.wslconfig`)** : dimensionner au plus juste
+   (requests/limits des pods ; JVM Spring avec `-XX:MaxRAMPercentage` et limite ~384 Mi ; Kafka KRaft avec
+   `KAFKA_HEAP_OPTS` réduit ; Keycloak avec heap réduite) ; Minikube sur le driver docker, pas de SonarQube
+   en même temps ; montée en charge démontrée avec peu de réplicas (HPA 1 → 2).
 3. Tests de charge JMeter (indicateur performance).
 4. Tableau de bord Grafana.
 5. Front React (les scripts de démo montrent déjà les US de bout en bout).

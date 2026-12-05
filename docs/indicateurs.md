@@ -26,22 +26,22 @@ Le seuil de couverture est aussi vérifié par JaCoCo pendant `./mvnw verify` (`
 
 | Famille | Indicateur | Outil | Seuil | back-troc | back-notif | Statut |
 |---|---|---|---|---|---|---|
-| **Fonctionnalité** | Tests unitaires en échec | JUnit 5 (Surefire) | 0 | 0 / 45 | 0 / 45 | ✅ |
+| **Fonctionnalité** | Tests unitaires en échec | JUnit 5 (Surefire) | 0 | 0 / 60 | 0 / 61 | ✅ |
 | | Tests d'intégration en échec (PostgreSQL et Kafka réels) | Testcontainers (Failsafe) | 0 | 0 / 2 | 0 / 2 | ✅ |
-| | Critères d'acceptation US1 à US5 de bout en bout | `demo-troc.sh`, `demo-notif.sh` (CI `dast.yml`) | 0 échec | en attente (CI) | en attente (CI) | ⏳ |
+| | Critères d'acceptation US1 à US5 de bout en bout | `demo-troc.sh`, `demo-notif.sh` (CI `dast.yml`) | 0 échec | 14 / 14 critères OK (local) | 16 / 16 critères OK (local) | ✅ |
 | **Maintenabilité** | Couverture | JaCoCo → SonarQube | ≥ 80 % | 100,0 % | 99,6 % | ✅ |
 | | Duplication | SonarQube | < 3 % | 0,0 % | 0,0 % | ✅ |
 | | Ratio de dette (note) | SonarQube | ≤ 5 % (A) | 0,0 % (A) | 0,0 % (A) | ✅ |
 | | Dette technique estimée | SonarQube | — | 0 min | 0 min | — |
-| | Taille | SonarQube (ncloc) | — | 832 lignes | 888 lignes | — |
+| | Taille | SonarQube (ncloc) | — | 851 lignes | 907 lignes | — |
 | **Fiabilité** | Note de fiabilité (bugs) | SonarQube | A | A | A | ✅ |
 | | Messages en erreur isolés sans bloquer le flux (DLQ, idempotence) | Tests d'intégration back-notif | 0 échec | — | vérifié | ✅ |
 | | Disponibilité, redémarrages | Prometheus, sondes Kubernetes | à fixer | à venir (Minikube) | à venir | ⏳ |
 | **Sécurité** | Secrets dans l'historique | gitleaks | 0 | 0 (dépôt entier) | | ✅ |
-| | Vulnérabilités du code (note) | SonarQube | ≤ C | **D** (2 hautes) | **D** (2 hautes) | ❌ S1 |
-| | CVE CRITICAL corrigeables (dépendances) | Trivy fs | 0 | **2** (17 avant correction) | **2** (17 avant correction) | ❌ T1 |
-| | CVE CRITICAL corrigeables (image) | Trivy image | 0 | en attente (CI) | en attente (CI) | ⏳ |
-| | Alertes DAST de risque élevé | OWASP ZAP | 0 | en attente (CI) | | ⏳ |
+| | Vulnérabilités du code (note) | SonarQube | ≤ C | A (D avant la décision S1) | A (D avant la décision S1) | ✅ S1 accepté |
+| | CVE CRITICAL corrigeables actives (dépendances) | Trivy fs | 0 | 0 (17 avant correction ; 2 acceptées jusqu'au 31/01/2027) | 0 (idem) | ✅ T1 accepté |
+| | CVE CRITICAL corrigeables actives (image) | Trivy image | 0 | 0 (OS : 0 HIGH/CRITICAL) | 0 (OS : 0 HIGH/CRITICAL) | ✅ |
+| | Alertes DAST de risque élevé | OWASP ZAP (baseline + API authentifié) | 0 | 0 élevé ; API : 0 moyen, 0 faible (4 faibles au 1er scan, corrigées). Baseline : 5 moyennes et 4 faibles, toutes propres à Keycloak | | ✅ |
 | **Performance** | Latence p95, taux d'erreurs, débit | JMeter (à venir) | proposés ci-dessous | à venir | à venir | ⏳ |
 
 Seuils de performance **proposés** (à valider avec le Product Owner, puis à mesurer sur Minikube) :
@@ -51,21 +51,21 @@ Seuils de performance **proposés** (à valider avec le Product Owner, puis à m
 
 ## 3. Analyse : ce que révèlent les mesures et axes de réduction de la dette
 
-**Constat principal : la dette du code est faible, la dette des dépendances ne l'est pas.** SonarQube mesure une dette de 0 minute, 0 % de duplication et une couverture proche de 100 %. Ces chiffres décrivent le code écrit par l'équipe, qui est petit (moins de 900 lignes par service) et entièrement testé. En revanche, Trivy a trouvé 17 vulnérabilités par service dans les bibliothèques. La dette la plus coûteuse du POC est donc ailleurs : **le socle technique arrive en fin de support**. La note de dette SonarQube ne la voit pas.
+**Constat principal : la dette du code est faible, la dette des dépendances ne l'est pas.** SonarQube mesure une dette de 0 minute, 0 % de duplication et une couverture proche de 100 %. Ces chiffres décrivent le code écrit par l'équipe, qui est petit (environ 900 lignes par service) et entièrement testé. En revanche, Trivy a trouvé 17 vulnérabilités par service dans les bibliothèques. La dette la plus coûteuse du POC est donc ailleurs : **le socle technique arrive en fin de support**. La note de dette SonarQube ne la voit pas.
 
 Axes de réduction, par priorité :
 
 1. **Dette de plateforme : migrer vers Spring Boot 4 (Spring Framework 7).**
    - Spring Boot 3.5 n'est plus maintenu en open source. Les correctifs doivent déjà être forcés à la main (Tomcat, Jackson, pilote PostgreSQL, bibliothèques de Kafka).
-   - Deux CVE CRITICAL de `spring-webmvc` (T1) n'ont de correctif qu'en version 7.
+   - Deux CVE CRITICAL de `spring-webmvc` (T1) n'ont de correctif qu'en version 7 : risque accepté jusqu'au 31 janvier 2027, migration estimée à environ 5 jours (remédiation R1 de [`securite/resultats-scans.md`](securite/resultats-scans.md)).
    - Chaque version forcée est une dette en soi : elle doit être suivie et retirée après la migration.
    - Action : planifier la migration (une branche par service, la CI comme filet de sécurité). Ensuite, retirer les propriétés `tomcat.version`, `jackson-bom.version`, `postgresql.version` et le `dependencyManagement` ajoutés.
 2. **Automatiser la veille des dépendances.**
    - Les versions sont aujourd'hui mises à jour à la main et à plusieurs endroits : images des outils dans les workflows, version de SonarQube dans `docker-compose.yml` et dans `_service-maven.yml`, correctifs dans deux `pom.xml`.
    - Action : Dependabot ou Renovate (Maven, Docker, GitHub Actions). Une pull request par mise à jour, validée par la même CI.
-3. **Traiter les constats de sécurité ouverts plutôt que les laisser s'accumuler.**
-   - S1 (CSRF) et T1 (spring-webmvc) bloquent la gate. Chacun demande une décision tracée : corriger, ou accepter temporairement avec une justification et une date de revue.
-   - Une gate durablement rouge finit par être ignorée, ce qui est la pire forme de dette.
+3. **Tenir les acceptations de risque à jour plutôt que les laisser s'accumuler.**
+   - S1 (CSRF) est accepté de façon permanente sous condition (pas de cookie). T1 (spring-webmvc) est accepté jusqu'au 31 janvier 2027 : `.trivyignore` expire et la CI redevient rouge si la migration vers Spring Boot 4 n'est pas faite.
+   - Une exception sans échéance est une dette invisible. Une gate durablement rouge finit par être ignorée, ce qui est pire encore. Chaque exception a donc un propriétaire, une justification et une date.
 4. **Duplication entre services, voulue mais à surveiller.**
    - La sécurité JWT et le gestionnaire d'erreurs sont dupliqués entre back-troc et back-notif, par décision d'architecture : services indépendants, sans bibliothèque commune.
    - SonarQube mesure la duplication par projet. Il affiche donc 0 % et ne voit pas cette copie.
