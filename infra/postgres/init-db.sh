@@ -27,4 +27,5 @@ EOSQL
 create_db keycloak keycloak "$KEYCLOAK_DB_PASSWORD"
 create_db troc     troc     "$TROC_DB_PASSWORD"
 create_db notif    notif    "$NOTIF_DB_PASSWORD"
-create_db sonar    sonar    "$SONAR_DB_PASSWORD"   # SonarQube (profil Compose "qualite")
+# SonarQube (profil Compose "qualite") : absent de Kubernetes, donc facultatif
+if [ -n "${SONAR_DB_PASSWORD:-}" ]; then create_db sonar sonar "$SONAR_DB_PASSWORD"; fi
