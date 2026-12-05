@@ -121,6 +121,9 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_NUM_PARTITIONS: 3
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # sans cette variable, l'image écrit dans /tmp/kraft-combined-logs : hors du volume,
+      # les messages étaient perdus à chaque recréation du conteneur
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
       - kafka-data:/var/lib/kafka/data
     networks: [backend]
