@@ -26,6 +26,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -226,6 +228,66 @@ class ApiNotificationsControllerTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{\"categories\":[\"BD\"]}"));
 
             verify(interets, org.mockito.Mockito.never()).definir(any(), anyList());
+        }
+    }
+
+    /**
+     * Entrées malformées du type de celles qu'envoie le scan actif OWASP ZAP : toujours un 4xx au
+     * format ProblemDetail, sans détail technique, et sans appel au service. Jamais un 500.
+     */
+    @Nested
+    class EntreesMalformees {
+
+        @ParameterizedTest(name = "PUT intérêts corps [{0}] -> 400")
+        @ValueSource(strings = {
+                "{\"categories\": [}",                  // JSON tronqué
+                " ",                                    // corps vide
+                "[\"BD\"]",                             // tableau au lieu d'un objet
+                "{\"categories\":\"BD\"}",              // chaîne au lieu d'une liste
+                "{\"categories\":[null]}",              // élément nul
+                "{\"categories\":null}"                 // liste nulle
+        })
+        void corps_illisible_400(String corps) throws Exception {
+            mvc.perform(put("/api/notifications/interets").with(alice())
+                            .contentType(MediaType.APPLICATION_JSON).content(corps))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.title").value("Requête invalide"))
+                    .andExpect(content().string(not(containsString("Exception"))));
+
+            verifyNoInteractions(interets);
+        }
+
+        @ParameterizedTest(name = "GET /api/notifications?{0} -> 400")
+        @ValueSource(strings = {"page=abc", "page=-1", "page=1.5", "taille=-5", "taille=99999999999",
+                "page=http%3A%2F%2Fwww.google.com%2F"})
+        void parametre_invalide_400(String requete) throws Exception {
+            mvc.perform(get("/api/notifications?" + requete).with(alice()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.title").value("Requête invalide"));
+
+            verifyNoInteractions(notifications);
+        }
+
+        @ParameterizedTest(name = "PATCH /api/notifications/{0}/lue -> 400")
+        @ValueSource(strings = {"id", "123", "7c1e2d3f-0000-4000-8000"})
+        void identifiant_illisible_400(String id) throws Exception {
+            mvc.perform(patch("/api/notifications/" + id + "/lue").with(alice()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+            verifyNoInteractions(notifications);
+        }
+
+        @Test
+        void type_de_contenu_non_json_415() throws Exception {
+            mvc.perform(put("/api/notifications/interets").with(alice())
+                            .contentType(MediaType.TEXT_PLAIN).content("BD"))
+                    .andExpect(status().isUnsupportedMediaType())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+            verifyNoInteractions(interets);
         }
     }
 }

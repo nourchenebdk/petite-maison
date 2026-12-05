@@ -30,6 +30,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -290,6 +292,76 @@ class AnnonceControllerTest {
                     .andExpect(status().isInternalServerError())
                     .andExpect(jsonPath("$.detail").value("Une erreur inattendue est survenue."))
                     .andExpect(content().string(org.hamcrest.Matchers.not(containsString("connexion base"))));
+        }
+    }
+
+    /**
+     * Entrées malformées du type de celles qu'envoie le scan actif OWASP ZAP : toujours un 4xx au
+     * format ProblemDetail, sans détail technique, et sans appel au service. Jamais un 500.
+     */
+    @Nested
+    class EntreesMalformees {
+
+        @ParameterizedTest(name = "POST corps [{0}] -> 400")
+        @ValueSource(strings = {
+                "{\"titre\": ",                         // JSON tronqué
+                " ",                                    // corps vide
+                "[1,2]",                                // tableau au lieu d'un objet
+                "\"Figurine\"",                         // chaîne au lieu d'un objet
+                "{\"titre\":\"Figurine\",}",            // virgule finale
+                "{\"titre\":\"Abc\",\"description\":\"x\",\"categorie\":\"BD\",\"type\":\"PRET\"}" // type inconnu
+        })
+        void corps_illisible_400(String corps) throws Exception {
+            mvc.perform(post("/api/troc/annonces").with(nourchene())
+                            .contentType(MediaType.APPLICATION_JSON).content(corps))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.title").value("Requête invalide"))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(containsString("Exception"))));
+
+            verifyNoInteractions(service);
+        }
+
+        @ParameterizedTest(name = "GET /api/troc/annonces?{0} -> 400")
+        @ValueSource(strings = {"page=abc", "page=1.5", "taille=0", "taille=-3", "taille=99999999999",
+                "categorie=http%3A%2F%2Fwww.google.com%2F"})
+        void parametre_invalide_400(String requete) throws Exception {
+            mvc.perform(get("/api/troc/annonces?" + requete).with(alice()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.title").value("Requête invalide"));
+
+            verifyNoInteractions(service);
+        }
+
+        @Test
+        void masquer_identifiant_illisible_400() throws Exception {
+            mvc.perform(patch("/api/troc/annonces/id/masquer").with(emilie())
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+            verifyNoInteractions(service);
+        }
+
+        @Test
+        void masquer_corps_illisible_400() throws Exception {
+            mvc.perform(patch("/api/troc/annonces/" + ID + "/masquer").with(emilie())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"motif\":"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+            verifyNoInteractions(service);
+        }
+
+        @Test
+        void type_de_contenu_non_json_415() throws Exception {
+            mvc.perform(post("/api/troc/annonces").with(nourchene())
+                            .contentType(MediaType.TEXT_PLAIN).content("titre=Figurine"))
+                    .andExpect(status().isUnsupportedMediaType())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+            verifyNoInteractions(service);
         }
     }
 }
