@@ -131,7 +131,7 @@ La chaîne est **adoptée** comme pipeline de référence.
   - des en-têtes HTTP corrigés et des réponses HTML ou 502 supprimées.
 
   Elle prouve donc son utilité au-delà de la démonstration.
-- **Coût maîtrisé** : un retour en moins de 4 minutes par service en CI, sans service cloud ni licence, et le code ne sort pas de l'infrastructure.
+- **Coût maîtrisé** : un retour en moins de 4 minutes par service en CI, sans service cloud ni licence : outils auto-hébergés.
 - **Reproductible** : les mêmes scripts sur le poste et en CI ; les rapports sont conservés en artifacts.
 
 ---
@@ -142,4 +142,101 @@ La chaîne est **adoptée** comme pipeline de référence.
 
 Kafka, base de la communication entre les services, peut-il tourner dans un Kubernetes local sur un poste à 7,9 Go de RAM, à côté du reste de la stack ? Les échanges entre back-troc et back-notif y fonctionnent-ils comme dans Compose ? Et les messages survivent-ils au redémarrage du broker ?
 
-_Section complétée avec les mesures du déploiement : voir plus bas._
+Mesures du 2026-12-10, sur la branche `feat/minikube-argocd`.
+
+### Environnement de test
+
+| Élément | Valeur |
+|---|---|
+| Kubernetes | Minikube 1.39.0, driver docker, runtime containerd, Kubernetes v1.37.0, un seul nœud |
+| Ressources du nœud | `--memory=4096 --cpus=3`, addon metrics-server ; pas de Calico |
+| kubectl | 1.37.3 (winget) ; celui de Docker Desktop (1.32) est trop ancien pour le cluster |
+| Kafka | `apache/kafka:4.1.0`, **un broker KRaft** (broker et contrôleur dans le même processus), StatefulSet, volume persistant de 1 Gi, heap de 256 Mo |
+| Topics | `troc.annonce-publiee` (3 partitions) et `.dlq`, créés par le Job `kafka-init` (`--if-not-exists`) ; création automatique désactivée |
+| Clients | back-troc (producteur, envoi après commit) et back-notif (groupe `back-notif`, réessais puis DLQ), adresse `kafka:9092` |
+| Sécurité du cluster | namespace `pme` en Pod Security `restricted` : non-root, système de fichiers en lecture seule, aucune capacité Linux |
+| Compose | **arrêté** : Compose et Minikube partagent la même VM Docker de 5 Go |
+
+### Technologies et interactions
+
+```mermaid
+flowchart LR
+    U["demo-notif.sh<br/>(curl, poste)"] -->|"HTTPS 443<br/>port-forward"| N["nginx"]
+    N -->|"/api/troc"| T["back-troc"]
+    N -->|"/api/notifications"| B["back-notif"]
+    T -->|"INSERT annonce"| P[("PostgreSQL<br/>StatefulSet")]
+    T -->|"après commit :<br/>troc.annonce-publiee<br/>clé = catégorie"| K[("Kafka KRaft<br/>kafka-0, volume 1 Gi")]
+    K -->|"groupe back-notif"| B
+    B -->|"notifications<br/>UNIQUE (membre, annonce)"| P
+    B -.->|"3 échecs ou illisible"| D["troc.annonce-publiee.dlq"]
+```
+
+Le Service `kafka` est *headless* : chaque client se connecte d'abord à `kafka:9092`, puis à l'adresse annoncée par le broker, `kafka-0.kafka:9092`. C'est le nom DNS stable du pod, qui reste le même après un redémarrage.
+
+### Étapes pour reproduire
+
+```bash
+docker compose --profile qualite stop        # Compose et Minikube jamais ensemble
+./scripts/deploy-k8s.sh                      # cluster, images, Secrets (.env), manifestes, comptes, démos
+./scripts/deploy-k8s.sh demos                # rejouer demo-troc.sh et demo-notif.sh (CIBLE=k8s)
+./scripts/deploy-k8s.sh mesures              # kubectl top -> rapports/k8s/kubectl-top.txt
+
+# persistance : redémarrage du broker
+kubectl -n pme exec kafka-0 -- /opt/kafka/bin/kafka-get-offsets.sh \
+  --bootstrap-server localhost:9092 --topic troc.annonce-publiee     # nombre de messages
+kubectl -n pme delete pod kafka-0
+kubectl -n pme wait --for=condition=Ready pod/kafka-0 --timeout=300s
+# relancer kafka-get-offsets.sh (même nombre), puis :
+kubectl -n pme exec kafka-0 -- /opt/kafka/bin/kafka-consumer-groups.sh \
+  --bootstrap-server localhost:9092 --describe --group back-notif   # LAG = 0
+./scripts/deploy-k8s.sh demos                # la chaîne fonctionne après le redémarrage
+```
+
+Sous Git Bash, préfixer les commandes `kubectl exec` par `MSYS_NO_PATHCONV=1`.
+
+### Résultats mesurés
+
+| Mesure | Résultat |
+|---|---|
+| Démarrage de la stack, cluster neuf (de `kubectl apply` à tous les pods prêts) | **284 s**, topics créés |
+| `demo-troc.sh` à travers Minikube | **14/14** critères, dont la lecture de l'événement dans Kafka (clé `FIGURINE`, sans description) |
+| `demo-notif.sh` à travers Minikube | **16/16** critères : alice notifiée, lilia (BD) et l'auteur non notifiés, isolement entre membres (404) |
+| Mémoire de `kafka-0` au repos | **467 Mi** (estimation : ~420 Mi ; limite : 640 Mi) |
+| CPU de `kafka-0` au repos | 173m |
+| Redémarrage du broker (`delete pod`) | de nouveau prêt en **15 s** |
+| Messages avant / après le redémarrage | **3 / 3** : aucune perte, le volume persistant est conservé |
+| Groupe `back-notif` après le redémarrage | offset 3/3, **lag 0** ; après les démos suivantes : 5/5, lag 0 |
+| Démos rejouées après le redémarrage | **14/14 et 16/16**, aucun redémarrage de conteneur dans le namespace |
+
+Tous les événements de la démo ont la clé `FIGURINE` et tombent donc dans la même partition (2). C'est voulu : l'ordre des annonces est garanti par catégorie.
+
+### Difficultés rencontrées
+
+1. **Interception TLS par Avast, aggravée dans Kubernetes.**
+   - Avast intercepte aussi `127.0.0.1`, de façon intermittente (une connexion sur cinq mesurée). L'API de Minikube présente alors un certificat inconnu, et kubectl échoue au hasard (« x509: certificate signed by unknown authority »).
+   - Avast intercepte aussi les téléchargements du nœud : Minikube ne peut pas récupérer ses images sur `registry.k8s.io`, et le nœud reste « NotReady ».
+   - Correctifs : `scripts/lib/k8s-commun.sh` teste cinq fois l'émetteur du certificat de l'API et s'arrête avec un message clair. Il faut arrêter l'Agent Web d'Avast le temps du déploiement. Vérification : le certificat de `https://github.com` doit être émis par Sectigo, pas par Avast.
+2. **`minikube image build` sous Windows.** Sans `-f Dockerfile`, la commande envoie un Dockerfile vide, échoue, et **renvoie quand même 0**. Le script passe `-f` explicitement et vérifie la présence de l'image avec `minikube image ls`.
+3. **Namespace perdu.** En retirant Kustomize, les manifestes ont perdu le `namespace` qu'il ajoutait, et tout a été créé dans `default`. Le script applique désormais avec `kubectl -n pme`.
+4. **Démo liée à Compose.** `demo-troc.sh` lisait le topic avec `docker compose exec kafka`. Elle passe maintenant par `kubectl exec kafka-0` quand `CIBLE=k8s`, réglé par `deploy-k8s.sh`.
+5. **Données de Kafka hors du volume, dans Compose.** En comparant les deux déploiements, on a vu que l'image `apache/kafka` écrit par défaut dans `/tmp` : le volume `kafka-data` de Compose restait vide. Corrigé par `KAFKA_LOG_DIRS=/var/lib/kafka/data` dans les deux environnements.
+6. **Pod Security `restricted`.** L'image Kafka écrit sa configuration au démarrage. Avec un système de fichiers en lecture seule, il faut des volumes `emptyDir` pour `/opt/kafka/config`, `/opt/kafka/logs` et `/tmp`.
+7. **Mémoire.** Le poste n'a que 7,9 Go de RAM. Il a fallu figer la heap de Kafka (256 Mo) et celle de Keycloak (384 Mo), et limiter les JVM Spring (`MaxRAMPercentage=55`, limite de 384 Mi), pour tout faire tenir dans un nœud de 4 Go.
+
+### Limites
+
+- **Un seul broker, facteur de réplication 1.** Un redémarrage du broker interrompt la publication pendant environ 15 s. Les messages déjà écrits sont conservés, mais une panne du disque les perdrait. En production : 3 brokers, `replication.factor=3`, `min.insync.replicas=2`.
+- **Pas de chiffrement ni d'authentification** (`PLAINTEXT`, constat A5 de [`resultats-scans.md`](../securite/resultats-scans.md)), et **pas de NetworkPolicy** (constat A6) : tout pod du namespace peut lire et écrire les topics.
+- **Un seul nœud.** Le cluster ne démontre ni la répartition des brokers sur plusieurs nœuds ni la tolérance à la perte d'un nœud.
+- **Opérateur non comparé.** Strimzi, l'opérateur Kafka de référence, n'a pas été mesuré : le plan simplifié l'a écarté. Sa version 1.3.1 ne gère d'ailleurs que Kafka 4.2.1 et plus, alors que le POC utilise la 4.1.
+- **Persistance testée sur un redémarrage de pod seulement**, pas sur la suppression du cluster (`minikube delete` efface les volumes).
+
+### Décision : adoption, avec conditions pour la production
+
+Kafka en **StatefulSet KRaft à un broker** est **adopté pour le POC et la recette**.
+
+- **Il valide la communication interservices dans l'orchestrateur.** Les mêmes démos passent dans Compose et dans Minikube, sans changement du code des services : seule l'adresse `KAFKA_BOOTSTRAP_SERVERS` change.
+- **Il est fiable dans ses limites.** Aucun message n'est perdu au redémarrage du broker, l'identité du pod est stable (`kafka-0.kafka`), et le consommateur reprend sans décalage.
+- **Il coûte peu** : 467 Mi et un manifeste lisible, sans opérateur ni CRD (KISS), compatible avec Pod Security `restricted`.
+
+Pour la production, la décision est conditionnelle. Il faudra 3 brokers répliqués, TLS et SASL (A5), et des NetworkPolicies (A6). Un opérateur comme Strimzi sera à réévaluer à ce moment-là : il automatise justement les certificats, les utilisateurs et les mises à jour progressives des brokers.

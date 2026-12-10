@@ -2,52 +2,64 @@
 
 Ce document décrit le chemin d'une modification de code, du poste du développeur jusqu'à la production. Pour chaque étape, il précise l'outil utilisé, l'indicateur suivi et le seuil qui bloque la livraison.
 
-Hébergement : tout est local, sans fournisseur cloud. Le développement tourne sous Docker Compose. La recette et la production tourneront sur Kubernetes local (Minikube), déployé par Argo CD. L'intégration continue tourne sur GitHub Actions.
+Hébergement : tout est local, sans fournisseur cloud. Le développement tourne sous Docker Compose, l'intégration continue sur GitHub Actions, la recette sur Kubernetes local (Minikube), déployée par `scripts/deploy-k8s.sh`.
 
-## 1. Schéma du processus
+## 1. Schéma du processus, du poste à la production
 
-Les étapes en pointillés et marquées « à venir » seront réalisées à l'étape Minikube + Argo CD.
+Chaque étape porte l'un de trois statuts :
+
+| Statut | Signification | Dans le schéma |
+|---|---|---|
+| **Automatisé en CI** | Lancé par GitHub Actions, bloque le merge s'il échoue | trait plein, fond vert |
+| **Scripté** | Lancé à la main par une commande, `scripts/deploy-k8s.sh` le plus souvent, reproductible | trait plein, fond bleu |
+| **Cible production, non implémentée** | Décrit, nécessaire en production, hors du périmètre du POC | pointillés, fond gris |
 
 ```mermaid
 flowchart LR
-    subgraph DEV["Poste du développeur"]
+    subgraph DEV["1. Poste du développeur"]
         direction TB
-        D1["Code + tests<br/>./mvnw verify"] --> D2["SonarQube local<br/>scripts/sonar-analyse.sh"]
+        D1["Code + tests<br/>./mvnw verify"] --> D2["SonarQube local<br/>sonar-analyse.sh"]
         D2 --> D3["git push<br/>branche feat/*"]
     end
 
-    subgraph CI["Intégration continue : GitHub Actions, à chaque push"]
+    subgraph CI["2. CI : GitHub Actions, à chaque push"]
         direction TB
-        S1["securite.yml<br/>gitleaks : secrets<br/>dans tout l'historique"]
-        subgraph SM["_service-maven.yml (back-troc, back-notif)"]
-            direction TB
-            Q1["Build Maven<br/>tests unitaires JUnit 5<br/>tests d'intégration Testcontainers"] --> Q2["JaCoCo<br/>couverture ≥ 80 %"]
-            Q2 --> Q3["SonarQube éphémère<br/>quality gate"]
-            T1["Trivy fs<br/>dépendances Maven"] --> T2["docker build<br/>image non-root"]
-            T2 --> T3["Trivy image<br/>0 CRITICAL corrigeable"]
-        end
+        S1["gitleaks<br/>secrets, tout l'historique"]
+        Q1["Maven : tests unitaires<br/>+ intégration Testcontainers"] --> Q2["JaCoCo ≥ 80 %<br/>+ quality gate SonarQube"]
+        T1["Trivy fs<br/>dépendances"] --> T2["docker build<br/>+ Trivy image"]
     end
 
-    subgraph PR["Pull request vers main"]
+    subgraph PR["3. Pull request vers main"]
         direction TB
-        P1["dast.yml : stack Compose<br/>tests de bout en bout (US1 à US5)"] --> P2["OWASP ZAP<br/>baseline + API authentifiée"]
-        P2 --> P3["Revue de code<br/>+ checks verts"]
+        P1["Stack Compose<br/>tests de bout en bout US1 à US5"] --> P2["OWASP ZAP<br/>baseline + API"]
+        P2 --> P3["Revue de code<br/>checks verts, merge"]
     end
 
-    subgraph CD["Livraison et déploiement continus (à venir)"]
+    subgraph REC["4. Recette : Minikube (deploy-k8s.sh)"]
         direction TB
-        C1["Publication des images<br/>GHCR, tag = SHA du commit"] --> C2["Mise à jour des manifestes<br/>Kubernetes (GitOps)"]
-        C2 --> C3["Argo CD<br/>synchronisation"]
-        C3 --> C4["Minikube : recette<br/>tests de charge JMeter"]
-        C4 --> C5["Minikube : production<br/>validation manuelle"]
+        R1["Images construites<br/>minikube image build"] --> R2["Secrets (.env), ConfigMaps,<br/>manifestes, Pod Security restricted"]
+        R2 --> R3["Démos de bout en bout<br/>dans le cluster"]
+        R3 --> R4["Charge (HPA 1 → 2)<br/>disponibilité, kubectl top"]
+    end
+
+    subgraph PROD["5. Production (cible)"]
+        direction TB
+        C1["Registre d'images privé<br/>tag = SHA du commit, signé"] --> C2["Déploiement automatisé<br/>sur le cluster de production"]
+        C2 --> C3["Validation manuelle<br/>puis mise en service"]
+        C3 --> C4["Exploitation : Prometheus,<br/>Grafana, alertes, logs ECS"]
     end
 
     D3 --> S1 & Q1 & T1
-    Q3 & T3 & S1 --> P1
-    P3 -->|"merge"| C1
+    S1 & Q2 & T2 --> P1
+    P3 --> R1
+    R4 -->|"recette validée"| C1
 
-    classDef avenir stroke-dasharray: 5 5,fill:#f6f6f6,color:#555
-    class C1,C2,C3,C4,C5 avenir
+    classDef ci fill:#dff3e4,stroke:#2e7d32,color:#1b3d20
+    classDef script fill:#e1ecfb,stroke:#1f5fbf,color:#14325f
+    classDef cible fill:#f2f2f2,stroke:#888,stroke-dasharray: 5 5,color:#444
+    class S1,Q1,Q2,T1,T2,P1,P2 ci
+    class D1,D2,D3,P3,R1,R2,R3,R4 script
+    class C1,C2,C3,C4 cible
 ```
 
 **Lecture du schéma.** Un push sur n'importe quelle branche lance trois contrôles indépendants :
@@ -57,7 +69,25 @@ flowchart LR
 
 Une pull request vers `main` lance en plus la plateforme complète, ses tests de bout en bout et le scan dynamique ZAP. Le merge n'a lieu que si tous les checks sont verts et après revue.
 
-À venir : chaque merge publiera les images, et Argo CD déploiera sur Minikube, d'abord en recette (tests de charge), puis en production après validation.
+Après le merge, `./scripts/deploy-k8s.sh` déploie la recette sur Minikube. Il construit les images dans le cluster, crée les Secrets depuis `.env` et applique les manifestes. Il rejoue ensuite les démos de bout en bout. Ses sous-commandes `charge`, `disponibilite` et `mesures` produisent les preuves de montée en charge, de disponibilité et de consommation.
+
+### Étapes par statut
+
+| # | Étape | Statut | Commande ou outil |
+|---|---|---|---|
+| 1 | Tests, couverture, analyse locale | Scripté | `./mvnw verify`, `scripts/sonar-analyse.sh` |
+| 2 | Secrets, tests, couverture, quality gate, Trivy fs et image | Automatisé en CI | `securite.yml`, `_service-maven.yml` |
+| 3 | Bout en bout, ZAP, revue | Automatisé en CI (revue humaine) | `dast.yml` |
+| 4a | Construction des images de recette | Scripté | `deploy-k8s.sh` (`minikube image build`) |
+| 4b | Déploiement de la recette (Secrets, ConfigMaps, manifestes) | Scripté | `deploy-k8s.sh` |
+| 4c | Démos de bout en bout dans le cluster | Scripté | `deploy-k8s.sh demos` |
+| 4d | Montée en charge, disponibilité, consommation | Scripté | `deploy-k8s.sh charge`, `disponibilite`, `mesures` |
+| 4e | Tests de charge JMeter | Scripté (à venir) | JMeter sur Minikube |
+| 5a | Publication des images dans un registre privé (tag = SHA, signature) | Cible, non implémentée | ex. Harbor auto-hébergé + cosign |
+| 5b | Déploiement automatisé en production après validation | Cible, non implémentée | ex. job GitHub Actions sur runner auto-hébergé, ou GitOps |
+| 5c | Exploitation : métriques, alertes, logs | Démontré dans Compose ; cible en production | Prometheus, Grafana, logs ECS |
+
+**Pourquoi la production reste une cible.** Le POC n'a qu'un seul cluster local, sans registre et sans fournisseur cloud. Les images de recette sont donc construites directement dans Minikube et ne sont jamais publiées. En production, l'image testée en CI doit être celle qui est déployée : on la publie une fois, identifiée par le SHA du commit, et on la promeut de la recette à la production sans la reconstruire. C'est ce que décrivent les étapes 5a et 5b.
 
 **Même outillage en local et en CI.** La CI appelle les scripts du dépôt (`scripts/sonar-analyse.sh`, `scripts/trivy-scan.sh`, `scripts/zap-scan.sh`, scripts de démo). Un développeur reproduit donc chaque contrôle sur son poste avant de pousser (DRY, reproductibilité).
 
@@ -79,13 +109,11 @@ Ensuite, le goal `sonar` (sonar-maven-plugin, version figée dans le `pom.xml`) 
 
 L'image Docker est construite en deux étapes (multi-stage). La première compile avec Maven dans un JDK. La seconde ne garde que le JAR, sur un JRE, avec un utilisateur non-root.
 
-### npm (front React, à venir)
+### Front (à venir)
 
-Le front suivra le même principe :
-- `npm ci` installe les versions exactes de `package-lock.json` ;
-- `npm run lint` et `npm test` assurent la qualité et les tests unitaires ;
-- `npm run build` produit le bundle statique servi par nginx ;
-- `npm audit` et Trivy contrôlent les dépendances.
+Le front sera un mini front HTML/JS statique servi par nginx (connexion Keycloak PKCE, liste et publication d'annonces). Il n'a ni bundler ni dépendances npm : aucun outil de build n'est nécessaire (KISS). Il est contrôlé par :
+- les tests de bout en bout et ZAP, qui passent par nginx ;
+- Trivy, sur l'image nginx qui le sert.
 
 ## 3. Étapes, outils, indicateurs et seuils bloquants
 
@@ -101,7 +129,7 @@ Le front suivra le même principe :
 | Tests de bout en bout | Scripts `demo-troc.sh`, `demo-notif.sh` (curl à travers nginx, Keycloak, Kafka) | Fonctionnalité (critères d'acceptation US1 à US5) | ≥ 1 critère en échec |
 | Scan dynamique | OWASP ZAP 2.17 : baseline + API authentifiée | Sécurité : configuration HTTP, injections, divulgation | ≥ 1 alerte de risque élevé |
 | Tests de charge (à venir) | JMeter, sur Minikube | Performance : latence p95, taux d'erreurs, débit | à fixer dans `docs/indicateurs.md` |
-| Disponibilité (à venir) | Prometheus / Grafana, sondes Kubernetes | Fiabilité : disponibilité, redémarrages | à fixer avec l'étape Minikube |
+| Montée en charge et disponibilité | `deploy-k8s.sh charge` et `disponibilite` (HPA, sondes, mise à jour progressive) | Fiabilité, performance : réplicas, requêtes en échec pendant un redéploiement | voir `docs/deploiement.md` |
 
 Les seuils de la quality gate et leur justification sont dans [`indicateurs.md`](indicateurs.md). Les résultats réels des scans sont dans [`securite/resultats-scans.md`](securite/resultats-scans.md).
 
