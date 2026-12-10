@@ -54,6 +54,10 @@ cd services/back-notif && ./mvnw verify  # idem pour back-notif
 ./scripts/sonar-analyse.sh         # démarre SonarQube (profil qualite) et analyse les deux services
 ./scripts/trivy-scan.sh fs back-troc   # ou : image back-troc ; risques acceptés : services/*/.trivyignore
 ./scripts/zap-scan.sh              # DAST (stack démarrée + comptes de démo)
+# Minikube (stack Compose ARRÊTÉE) :
+./scripts/deploy-k8s.sh            # images (minikube image build), Secrets (.env), ConfigMaps (infra/), manifestes, comptes, accès, démos
+./scripts/deploy-k8s.sh mesures    # ou : acces, demos, charge (HPA 1 -> 2), disponibilite, arreter
+CIBLE=k8s ./scripts/create-demo-users.sh   # comptes de démo dans le Keycloak de Minikube
 ```
 Les fonctions communes des démos (jetons, appels HTTP) sont dans `scripts/lib/demo-commun.sh`.
 La CI appelle ces mêmes scripts (`_service-maven.yml`, `securite.yml`, `dast.yml`) ; rapports dans `rapports/` (ignoré).
@@ -63,8 +67,11 @@ Poste de dev sous Windows + Git Bash (7,9 Go de RAM) :
 - **Avast inspecte le TLS** (certificat « Avast Web/Mail Shield Root ») : Java a besoin de
   `MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`, et les conteneurs (docker build des services,
   Trivy, apk/wget) échouent tant que l'analyse HTTPS d'Avast est active. La CI n'est pas concernée.
-  Avast intercepte aussi 127.0.0.1 : l'API de Minikube devient injoignable (kubectl : « unknown authority »),
-  détecté par `scripts/lib/k8s-commun.sh`. Elle peut se réactiver après un redémarrage du PC : la désactiver à nouveau.
+  Avast intercepte aussi 127.0.0.1, par intermittence (1 connexion sur 5 constatée) : l'API de Minikube
+  devient injoignable (kubectl : « unknown authority »), détecté par `scripts/lib/k8s-commun.sh` (5 essais).
+  Minikube ne peut pas non plus télécharger ses images (`registry.k8s.io`) : nœud « NotReady ».
+  Vérification : le certificat de https://github.com doit être émis par Sectigo/DigiCert, pas par Avast.
+  L'analyse peut se réactiver après un redémarrage du PC : la désactiver à nouveau.
 - `MSYS_NO_PATHCONV=1` uniquement sur les commandes `docker exec` (chemins Linux) ; exporté globalement,
   il casse les chemins de fichiers temporaires passés à curl.
 - Corps JSON accentués envoyés à curl par stdin (`--data-binary @-`) : en argument, ils sont transcodés
@@ -108,6 +115,11 @@ Poste de dev sous Windows + Git Bash (7,9 Go de RAM) :
   pas livré, `/` répondent 404 `application/problem+json` (`location @introuvable`) : jamais de page HTML ni de
   502. En-têtes communs (HSTS, CORP, Permissions-Policy) : `infra/nginx/entetes-communs.conf`, HSTS posé par
   nginx seul (celui des services amont est masqué).
+- nginx écoute sur 8080/8443 (publiés sur 80/443 dans Compose, Service 443 -> 8443 dans Kubernetes) :
+  même `infra/nginx/nginx.conf` pour l'image officielle (Compose) et l'image non-root (Kubernetes).
+  Résolveur DNS et adresses amont (`$amont_*`) : `infra/nginx/environnement-compose.conf` et
+  `deploy/k8s/nginx/environnement-k8s.conf` (noms complets des Services : le résolveur de nginx
+  ignore les domaines de recherche).
 
 ## Comptes de démo (Keycloak, e-mails @demo.local)
 | Compte | Rôle | Usage dans la démo | Mot de passe (.env) |
@@ -168,6 +180,10 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
   en-tête, aucun cookie). À réactiver si l'authentification passe par cookie. Tout autre constat de scan :
   ne pas le masquer sans décision explicite de ma part.
 
+- **Minikube** (constats A4 à A6 de `docs/securite/resultats-scans.md`) : Keycloak en `start-dev`, Kafka en
+  PLAINTEXT, aucune NetworkPolicy (Minikube sans Calico) : le cloisonnement de `network.yaml` n'a pas
+  d'équivalent dans le cluster. Remédiations documentées dans ce fichier.
+
 ## État
 Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo, Prometheus/Grafana
 (scrape des 4 cibles), logs JSON ECS,
@@ -190,6 +206,12 @@ Pièges CI connus :
    back-troc, `scripts/deploy-k8s.sh`, securityContext + Pod Security restricted. **Annulés** : Argo CD, GHCR,
    cert-manager, Calico/NetworkPolicies, bac à sable Strimzi, Prometheus dans Kubernetes (l'observabilité
    reste démontrée dans Compose).
+   Documents : `docs/experimentation/protocole.md` (a : CI/CD, b : Kafka dans Minikube), `docs/deploiement.md`.
+   **Avancement** : manifestes, `deploy-k8s.sh`, `CIBLE=k8s` de `create-demo-users.sh`, constats A4 à A6 et
+   protocole (a) écrits ; premier déploiement bloqué par l'interception d'Avast. Restent : déploiement
+   complet + démos, `mesures`/`charge`/`disponibilite`, protocole (b), `docs/deploiement.md`.
+   **Avant de fusionner** : relancer Compose + `demo-troc.sh` + `demo-notif.sh` (nginx passé en 8080/8443,
+   validé jusqu'ici par `nginx -t` seulement). Ne pas pousser sans accord.
    **Poste à 7,9 Go de RAM, `.wslconfig` appliqué (Docker : 4,8 Gio, 4 processeurs)** :
    Minikube avec --memory=4096 --cpus=3. Dimensionner au plus juste
    (requests/limits des pods ; JVM Spring avec `-XX:MaxRAMPercentage` et limite ~384 Mi ; Kafka KRaft avec
