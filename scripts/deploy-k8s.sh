@@ -27,7 +27,10 @@ construire_images() {
     if [[ "${SANS_BUILD:-0}" == 1 ]] && minikube image ls | grep -q "petite-maison/$s:local"; then
       ok "$s : image existante réutilisée"
     else
-      minikube image build -t "petite-maison/$s:local" "services/$s" >/dev/null
+      # -f explicite : sans lui, minikube sous Windows envoie un Dockerfile vide ;
+      # le code retour reste 0 même en cas d'échec, d'où la vérification par image ls
+      minikube image build -t "petite-maison/$s:local" -f Dockerfile "services/$s" >/dev/null
+      minikube image ls | grep -q "petite-maison/$s:local" || echec "$s : construction de l'image échouée"
       ok "$s : petite-maison/$s:local construite"
     fi
   done
@@ -73,7 +76,8 @@ appliquer_manifestes() {
   etape "Manifestes deploy/k8s/ (kubectl apply)"
   # le Job de création des topics est rejoué à chaque déploiement (--if-not-exists)
   kubectl -n "$NS" delete job kafka-init --ignore-not-found >/dev/null
-  kubectl apply -f deploy/k8s/ | sed 's/^/   /'
+  # -n : les manifestes ne fixent pas le namespace (sinon les objets partent dans « default »)
+  kubectl -n "$NS" apply -f deploy/k8s/ | sed 's/^/   /'
   local w
   for w in "${RELANCER[@]}"; do kubectl -n "$NS" rollout restart "$w" >/dev/null; info "$w relancé (configuration modifiée)"; done
   # nouvelles images construites : les Deployments des services repartent dessus
@@ -116,9 +120,9 @@ arreter_acces() {
 
 lancer_demos() {
   etape "Démos de bout en bout à travers Minikube"
-  ./scripts/demo-troc.sh  >"$SORTIE/demo-troc.log"  2>&1 && ok "demo-troc.sh : $(grep -c OK "$SORTIE/demo-troc.log") critères OK" \
+  CIBLE=k8s ./scripts/demo-troc.sh  >"$SORTIE/demo-troc.log"  2>&1 && ok "demo-troc.sh : $(grep -c OK "$SORTIE/demo-troc.log") critères OK" \
     || { tail -20 "$SORTIE/demo-troc.log"; echec "demo-troc.sh"; }
-  ./scripts/demo-notif.sh >"$SORTIE/demo-notif.log" 2>&1 && ok "demo-notif.sh : $(grep -c OK "$SORTIE/demo-notif.log") critères OK" \
+  CIBLE=k8s ./scripts/demo-notif.sh >"$SORTIE/demo-notif.log" 2>&1 && ok "demo-notif.sh : $(grep -c OK "$SORTIE/demo-notif.log") critères OK" \
     || { tail -20 "$SORTIE/demo-notif.log"; echec "demo-notif.sh"; }
 }
 
@@ -188,16 +192,21 @@ disponibilite() {
   local jeton_membre; jeton_membre="$(jeton nourchene "$DEMO_MEMBRE_PASSWORD")"; exiger_jeton "$jeton_membre" nourchene
   : >"$f"
   sonder() { # sonder FICHIER_CODES : une requête toutes les 0,5 s jusqu'à suppression du fichier témoin
+    # --max-time 3 : une requête bloquée compte comme un échec (code 000) au lieu de figer la sonde
+    # jusqu'au 504 de nginx (60 s) ; chaque ligne : « horodatage code »
     while [[ -f "$SORTIE/sonde.en-cours" ]]; do
-      curl -sk -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $jeton_membre" \
-        "https://localhost/api/troc/annonces?taille=1" >>"$1"; sleep 0.5
+      printf '%s %s\n' "$(maintenant)" "$(curl -sk --max-time 3 -o /dev/null -w '%{http_code}' \
+        -H "Authorization: Bearer $jeton_membre" "https://localhost/api/troc/annonces?taille=1")" >>"$1"
+      sleep 0.5
     done
   }
-  bilan() { # bilan LIBELLE FICHIER_CODES
-    local total ok200
-    total="$(wc -l <"$2" | tr -d ' ')"; ok200="$(grep -c '^200$' "$2" || true)"
-    printf '%s : %s requêtes, %s en succès, %s en échec (%s)\n' "$1" "$total" "$ok200" "$((total - ok200))" \
-      "$(sort "$2" | uniq -c | awk '{printf "%s×%s ", $1, $2}')" | tee -a "$f" | sed 's/^/   /'
+  bilan() { # bilan LIBELLE FICHIER_CODES : requêtes, échecs et fenêtre des échecs (du 1er au dernier)
+    local total ok200 fenetre
+    total="$(wc -l <"$2" | tr -d ' ')"; ok200="$(grep -c ' 200$' "$2" || true)"
+    fenetre="$(awk '$2 != 200 { if (!d) d = $1; f = $1 } END { print (d ? f - d + 1 : 0) }' "$2")"
+    printf '%s : %s requêtes, %s en succès, %s en échec (%s) ; fenêtre des échecs : %s s\n' "$1" "$total" "$ok200" \
+      "$((total - ok200))" "$(awk '{print $2}' "$2" | sort | uniq -c | awk '{printf "%s×%s ", $1, $2}')" \
+      "$fenetre" | tee -a "$f" | sed 's/^/   /'
   }
 
   etape "1. Mise à jour progressive de back-troc (rollout restart, maxUnavailable 0)"

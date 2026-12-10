@@ -63,6 +63,11 @@ spec:
             httpGet: { path: /actuator/health/liveness, port: management }
             periodSeconds: 20
             failureThreshold: 3
+          # pause avant SIGTERM : le Service et nginx cessent d'envoyer des requêtes au pod
+          # avant son arrêt (retrait des endpoints asynchrone), puis arrêt gracieux de Spring
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

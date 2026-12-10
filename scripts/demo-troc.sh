@@ -5,6 +5,7 @@
 #   alice (membre)        : tente de masquer l'annonce -> 403
 #   emilie (moderateur)   : masque l'annonce -> elle disparaît de la liste
 # Mots de passe lus dans .env, jamais en dur. Prérequis : docker compose up -d --build
+# (ou CIBLE=k8s : stack Minikube, lancé par ./scripts/deploy-k8s.sh demos)
 # puis ./scripts/create-demo-users.sh
 source "$(dirname "$0")/lib/demo-commun.sh"
 TOPIC=troc.annonce-publiee
@@ -38,7 +39,13 @@ grep -q "$ID" <<<"$CORPS" && ok "l'annonce $ID est dans la liste" || echec "anno
 etape "5. Kafka : événement sur $TOPIC"
 # MSYS_NO_PATHCONV=1 : sous Git Bash, ne pas convertir /opt/... en C:/... (uniquement pour
 # docker exec ; curl, lui, a besoin de la conversion pour ses fichiers temporaires)
-MESSAGES="$(MSYS_NO_PATHCONV=1 docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+if [[ "${CIBLE:-compose}" == k8s ]]; then
+  source scripts/lib/k8s-commun.sh   # kubectl adapté (version du cluster)
+  kafka_exec() { MSYS_NO_PATHCONV=1 kubectl -n pme exec -i kafka-0 -- "$@"; }
+else
+  kafka_exec() { MSYS_NO_PATHCONV=1 docker compose exec -T kafka "$@"; }
+fi
+MESSAGES="$(kafka_exec /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server localhost:9092 --topic "$TOPIC" --from-beginning \
   --property print.key=true --property key.separator=' | ' --timeout-ms 10000 2>/dev/null || true)"
 MESSAGE="$(grep -F "$ID" <<<"$MESSAGES" || true)"
