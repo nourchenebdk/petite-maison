@@ -36,6 +36,17 @@ verifier_compose_arrete() {
   fi
 }
 
+# Un antivirus qui inspecte le TLS (Avast « analyse HTTPS ») remplace le certificat de l'API
+# Kubernetes, même sur 127.0.0.1 : kubectl échoue alors en « certificate signed by unknown authority ».
+verifier_tls_non_intercepte() {
+  local serveur emetteur
+  serveur="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' | sed 's|https://||')"
+  emetteur="$(echo | openssl s_client -connect "$serveur" 2>/dev/null | openssl x509 -noout -issuer 2>/dev/null || true)"
+  if grep -qi avast <<<"$emetteur"; then
+    echec "l'API Kubernetes ($serveur) est interceptée par Avast ($emetteur). Désactivez l'analyse HTTPS d'Avast (Protection > Agent Web), puis relancez."
+  fi
+}
+
 # Démarre le cluster s'il ne tourne pas : CNI Calico (applique les NetworkPolicies),
 # metrics-server (kubectl top, HPA).
 demarrer_minikube() {
@@ -46,6 +57,7 @@ demarrer_minikube() {
     minikube start --driver=docker --cni=calico --memory="$MINIKUBE_MEMOIRE" --cpus="$MINIKUBE_CPUS" \
       --kubernetes-version="$KUBERNETES_VERSION" --addons=metrics-server
   fi
+  verifier_tls_non_intercepte
   kubectl wait --for=condition=Ready nodes --all --timeout=180s >/dev/null
   kubectl -n kube-system rollout status daemonset/calico-node --timeout=300s >/dev/null
   kubectl -n kube-system rollout status deployment/metrics-server --timeout=300s >/dev/null

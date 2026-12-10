@@ -63,6 +63,8 @@ Poste de dev sous Windows + Git Bash (7,9 Go de RAM) :
 - **Avast inspecte le TLS** (certificat « Avast Web/Mail Shield Root ») : Java a besoin de
   `MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`, et les conteneurs (docker build des services,
   Trivy, apk/wget) échouent tant que l'analyse HTTPS d'Avast est active. La CI n'est pas concernée.
+  Avast intercepte aussi 127.0.0.1 : l'API de Minikube devient injoignable (kubectl : « unknown authority »),
+  détecté par `scripts/lib/k8s-commun.sh`. Elle peut se réactiver après un redémarrage du PC : la désactiver à nouveau.
 - `MSYS_NO_PATHCONV=1` uniquement sur les commandes `docker exec` (chemins Linux) ; exporté globalement,
   il casse les chemins de fichiers temporaires passés à curl.
 - Corps JSON accentués envoyés à curl par stdin (`--data-binary @-`) : en argument, ils sont transcodés
