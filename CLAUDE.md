@@ -215,8 +215,8 @@ Pièges CI connus :
    Pièges Minikube : les manifestes ne fixent pas le namespace (toujours `kubectl -n pme apply -f deploy/k8s/`,
    sinon tout part dans `default`) ; sous Windows, `minikube image build` exige `-f Dockerfile` et renvoie 0
    même en cas d'échec (le script vérifie l'image avec `minikube image ls`).
-   **Avant de fusionner** : relancer Compose + `demo-troc.sh` + `demo-notif.sh` (nginx passé en 8080/8443,
-   validé jusqu'ici par `nginx -t` seulement). Ne pas pousser sans accord.
+   Compose revalidé après le passage de nginx en 8080/8443 (2026-12-10) : démos 14/14 et 16/16,
+   80 -> 301 HTTPS, 404 `application/problem+json`, HSTS. Ne pas pousser sans accord.
    **Poste à 7,9 Go de RAM, `.wslconfig` appliqué (Docker : 4,8 Gio, 4 processeurs)** :
    Minikube avec --memory=4096 --cpus=3. Dimensionner au plus juste
    (requests/limits des pods ; JVM Spring avec `-XX:MaxRAMPercentage` et limite ~384 Mi ; Kafka KRaft avec
