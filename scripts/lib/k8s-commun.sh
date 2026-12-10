@@ -39,12 +39,15 @@ verifier_compose_arrete() {
 # Un antivirus qui inspecte le TLS (Avast « analyse HTTPS ») remplace le certificat de l'API
 # Kubernetes, même sur 127.0.0.1 : kubectl échoue alors en « certificate signed by unknown authority ».
 verifier_tls_non_intercepte() {
-  local serveur emetteur
+  local serveur emetteur i
   serveur="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' | sed 's|https://||')"
-  emetteur="$(echo | openssl s_client -connect "$serveur" 2>/dev/null | openssl x509 -noout -issuer 2>/dev/null || true)"
-  if grep -qi avast <<<"$emetteur"; then
-    echec "l'API Kubernetes ($serveur) est interceptée par Avast ($emetteur). Désactivez l'analyse HTTPS d'Avast (Protection > Agent Web), puis relancez."
-  fi
+  # l'interception est intermittente (constaté : 1 connexion sur 5) : plusieurs essais
+  for i in 1 2 3 4 5; do
+    emetteur="$(echo | openssl s_client -connect "$serveur" 2>/dev/null | openssl x509 -noout -issuer 2>/dev/null || true)"
+    if grep -qi avast <<<"$emetteur"; then
+      echec "l'API Kubernetes ($serveur) est interceptée par Avast ($emetteur). Désactivez l'analyse HTTPS d'Avast (Protection > Agent Web), puis relancez."
+    fi
+  done
 }
 
 # Démarre le cluster s'il ne tourne pas, avec l'addon metrics-server (kubectl top, HPA).

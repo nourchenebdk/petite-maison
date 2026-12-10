@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # Crée les comptes de démo dans Keycloak (realm petitemaison).
 # Les mots de passe sont lus dans .env — jamais en dur dans le code.
-# Usage : ./scripts/create-demo-users.sh   (une fois la stack démarrée)
+# Usage : ./scripts/create-demo-users.sh              (stack Compose démarrée)
+#         CIBLE=k8s ./scripts/create-demo-users.sh    (stack Minikube, namespace pme)
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash (Windows) : ne pas convertir /opt/... en C:/...
 cd "$(dirname "$0")/.."
 set -a; source .env; set +a
 
-kc() { docker compose exec -T keycloak //opt/keycloak/bin/kcadm.sh "$@"; }
+if [[ "${CIBLE:-compose}" == k8s ]]; then
+  source scripts/lib/k8s-commun.sh   # kubectl adapté (version du cluster)
+  kc() { kubectl -n pme exec -i deploy/keycloak -- /opt/keycloak/bin/kcadm.sh "$@"; }
+else
+  kc() { docker compose exec -T keycloak //opt/keycloak/bin/kcadm.sh "$@"; }
+fi
 
 kc config credentials --server http://localhost:8080/auth --realm master \
    --user "$KEYCLOAK_ADMIN_USER" --password "$KEYCLOAK_ADMIN_PASSWORD"
