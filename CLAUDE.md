@@ -38,7 +38,8 @@ US5 modération. back-troc porte US1/US2/US5, back-notif porte US3/US4.
 - **Présentation** : schémas lisibles, démo préparée, vocabulaire précis.
 
 ## Stack
-Java 21 / Spring Boot 3.5, Maven, React (npm), PostgreSQL 17, Kafka 4.1 (KRaft), Keycloak 26, nginx,
+Java 21 / Spring Boot 3.5, Maven, mini front HTML/JS servi par nginx (connexion Keycloak PKCE, liste et publication
+d'annonces), PostgreSQL 17, Kafka 4.1 (KRaft), Keycloak 26, nginx,
 Prometheus/Grafana, GitHub Actions. Qualité et sécurité : JaCoCo, SonarQube Community, gitleaks, Trivy,
 OWASP ZAP. Dev local : Docker Compose. Orchestration : Minikube (manifestes simples dans `deploy/k8s/`).
 
@@ -152,8 +153,8 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
   back-notif : chaque microservice se construit, se versionne et se déploie seul, sans bibliothèque commune
   qui les lierait. DRY est appliqué à l'intérieur de chaque service (mesuré par la duplication Sonar) et dans
   la CI (workflow réutilisable `.github/workflows/_service-maven.yml`).
-- **SonarQube Community en conteneur, pas SonarCloud** : le POC n'utilise aucun service cloud et le code
-  du dépôt privé ne sort pas de l'infrastructure (CI comprise). En local : service `sonarqube` (profil Compose
+- **SonarQube Community en conteneur, pas SonarCloud** : aucun service cloud dans le POC, outil
+  auto-hébergé (CI comprise). En local : service `sonarqube` (profil Compose
   `qualite`, base `sonar` dans l'instance PostgreSQL unique). En CI : conteneur éphémère. Le même script
   `scripts/sonar-analyse.sh` sert aux deux. Poste à 7,9 Go de RAM (Docker limité à 5 Go) : lancer
   SonarQube stack arrêtée.
@@ -207,9 +208,13 @@ Pièges CI connus :
    cert-manager, Calico/NetworkPolicies, bac à sable Strimzi, Prometheus dans Kubernetes (l'observabilité
    reste démontrée dans Compose).
    Documents : `docs/experimentation/protocole.md` (a : CI/CD, b : Kafka dans Minikube), `docs/deploiement.md`.
-   **Avancement** : manifestes, `deploy-k8s.sh`, `CIBLE=k8s` de `create-demo-users.sh`, constats A4 à A6 et
-   protocole (a) écrits ; premier déploiement bloqué par l'interception d'Avast. Restent : déploiement
-   complet + démos, `mesures`/`charge`/`disponibilite`, protocole (b), `docs/deploiement.md`.
+   **Validé dans Minikube (2026-12-10)** : stack prête en 284 s, démos 14/14 et 16/16 (`CIBLE=k8s` pour
+   `create-demo-users.sh` et `demo-troc.sh`), `pme` à 1 746 Mi (nœud 3 079 Mi), HPA 1 → 2 → 1,
+   mise à jour progressive sans échec (pause `preStop` de 5 s), panne du pod unique = 25 s de coupure,
+   redémarrage de Kafka sans perte (15 s, lag 0). Résultats dans `docs/deploiement.md` et le protocole (b).
+   Pièges Minikube : les manifestes ne fixent pas le namespace (toujours `kubectl -n pme apply -f deploy/k8s/`,
+   sinon tout part dans `default`) ; sous Windows, `minikube image build` exige `-f Dockerfile` et renvoie 0
+   même en cas d'échec (le script vérifie l'image avec `minikube image ls`).
    **Avant de fusionner** : relancer Compose + `demo-troc.sh` + `demo-notif.sh` (nginx passé en 8080/8443,
    validé jusqu'ici par `nginx -t` seulement). Ne pas pousser sans accord.
    **Poste à 7,9 Go de RAM, `.wslconfig` appliqué (Docker : 4,8 Gio, 4 processeurs)** :
@@ -219,5 +224,6 @@ Pièges CI connus :
    en même temps ; montée en charge démontrée avec peu de réplicas (HPA 1 → 2).
 2. Tests de charge JMeter (indicateur performance).
 3. Tableau de bord Grafana.
-4. Front React (les scripts de démo montrent déjà les US de bout en bout).
+4. Mini front HTML/JS servi par nginx (connexion Keycloak PKCE, liste et publication d'annonces) ;
+   les scripts de démo montrent déjà les US de bout en bout.
 5. Plan de remédiation ISO/IEC 27002 (dont `troc.annonce-masquee` et la suppression de `pme-tests`).
