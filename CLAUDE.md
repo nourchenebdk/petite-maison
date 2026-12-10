@@ -184,8 +184,8 @@ Pièges CI connus :
 
 À faire, par priorité :
 1. Minikube + Argo CD (publication des images sur GHCR, déploiement, disponibilité et montée en charge).
-   **Poste à 7,9 Go de RAM. `.wslconfig` à 5 Go prévu mais pas encore créé (Docker à 3,8 Go)** :
-   Minikube impossible sans lui. Dimensionner au plus juste
+   **Poste à 7,9 Go de RAM, `.wslconfig` appliqué (Docker : 4,8 Gio, 4 processeurs)** :
+   Minikube avec --memory=4096 --cpus=3. Dimensionner au plus juste
    (requests/limits des pods ; JVM Spring avec `-XX:MaxRAMPercentage` et limite ~384 Mi ; Kafka KRaft avec
    `KAFKA_HEAP_OPTS` réduit ; Keycloak avec heap réduite) ; Minikube sur le driver docker, pas de SonarQube
    en même temps ; montée en charge démontrée avec peu de réplicas (HPA 1 → 2).
