@@ -1,6 +1,6 @@
 # nginx : point d'entrée UNIQUE, même nginx.conf que Compose (ConfigMap nginx-conf).
-# Image non-root (uid 101), système de fichiers en lecture seule. Certificat : Secret pme-tls
-# (émis par cert-manager, voir overlays/minikube). Accès depuis le poste :
+# Image non-root (uid 101), système de fichiers en lecture seule. Certificat : Secret pme-tls,
+# créé par scripts/deploy-k8s.sh depuis le certificat auto-signé d'init-local.sh. Accès depuis le poste :
 #   kubectl -n pme port-forward svc/nginx 443:443   ->  https://localhost
 apiVersion: v1
 kind: Service

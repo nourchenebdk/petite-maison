@@ -47,21 +47,19 @@ verifier_tls_non_intercepte() {
   fi
 }
 
-# Démarre le cluster s'il ne tourne pas : CNI Calico (applique les NetworkPolicies),
-# metrics-server (kubectl top, HPA).
+# Démarre le cluster s'il ne tourne pas, avec l'addon metrics-server (kubectl top, HPA).
 demarrer_minikube() {
   verifier_compose_arrete
   if minikube status --format '{{.Host}}' 2>/dev/null | grep -q Running; then
     ok "Minikube déjà démarré"
   else
-    minikube start --driver=docker --cni=calico --memory="$MINIKUBE_MEMOIRE" --cpus="$MINIKUBE_CPUS" \
+    minikube start --driver=docker --memory="$MINIKUBE_MEMOIRE" --cpus="$MINIKUBE_CPUS" \
       --kubernetes-version="$KUBERNETES_VERSION" --addons=metrics-server
   fi
   verifier_tls_non_intercepte
   kubectl wait --for=condition=Ready nodes --all --timeout=180s >/dev/null
-  kubectl -n kube-system rollout status daemonset/calico-node --timeout=300s >/dev/null
   kubectl -n kube-system rollout status deployment/metrics-server --timeout=300s >/dev/null
-  ok "cluster prêt (Kubernetes $(kubectl version -o json | sed -n 's/.*"gitVersion": "\(v[^"]*\)".*/\1/p' | tail -1), Calico, metrics-server)"
+  ok "cluster prêt (Kubernetes $(kubectl version -o json | sed -n 's/.*"gitVersion": "\(v[^"]*\)".*/\1/p' | tail -1), metrics-server)"
 }
 
 # horodatage en secondes (mesure des temps de démarrage)

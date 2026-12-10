@@ -1,5 +1,5 @@
-# Option A : Kafka KRaft en StatefulSet "à la main" (même image et mêmes réglages que Compose).
-# Un seul nœud broker + controller. Namespace fixé par scripts/bac-a-sable.sh (-n bac-a-sable).
+# Kafka 4.1 KRaft, un seul nœud broker + controller, en StatefulSet (mêmes réglages que Compose).
+# PLAINTEXT dans le cluster : limite connue A5 (docs/securite/resultats-scans.md), TLS + SASL en production.
 apiVersion: v1
 kind: Service
 metadata:
@@ -88,3 +88,45 @@ spec:
       spec:
         accessModes: [ReadWriteOnce]
         resources: { requests: { storage: 1Gi } }
+---
+# Création des topics (équivalent du conteneur kafka-init de Compose), sans erreur si les topics
+# existent déjà (--if-not-exists). Recréé à chaque déploiement par scripts/deploy-k8s.sh.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-init
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: kafka-init }
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: kafka-init
+          image: apache/kafka:4.1.0
+          env:
+            - { name: KAFKA_HEAP_OPTS, value: "-Xmx128m" }
+            - { name: LOG_DIR, value: /tmp }
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic troc.annonce-publiee --partitions 3 --replication-factor 1
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic troc.annonce-publiee.dlq --partitions 1 --replication-factor 1
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }

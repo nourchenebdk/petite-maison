@@ -40,7 +40,7 @@ US5 modération. back-troc porte US1/US2/US5, back-notif porte US3/US4.
 ## Stack
 Java 21 / Spring Boot 3.5, Maven, React (npm), PostgreSQL 17, Kafka 4.1 (KRaft), Keycloak 26, nginx,
 Prometheus/Grafana, GitHub Actions. Qualité et sécurité : JaCoCo, SonarQube Community, gitleaks, Trivy,
-OWASP ZAP. Dev local : Docker Compose. Plus tard : Minikube + Argo CD.
+OWASP ZAP. Dev local : Docker Compose. Orchestration : Minikube (manifestes simples dans `deploy/k8s/`).
 
 ## Commandes
 ```bash
@@ -185,7 +185,11 @@ Pièges CI connus :
   l'enregistre pas).
 
 À faire, par priorité :
-1. Minikube + Argo CD (publication des images sur GHCR, déploiement, disponibilité et montée en charge).
+1. Minikube, plan simplifié (2026-12-10) : manifestes simples dans `deploy/k8s/` (sans Kustomize), images
+   construites par `minikube image build`, Secrets depuis `.env`, TLS par le certificat auto-signé, HPA sur
+   back-troc, `scripts/deploy-k8s.sh`, securityContext + Pod Security restricted. **Annulés** : Argo CD, GHCR,
+   cert-manager, Calico/NetworkPolicies, bac à sable Strimzi, Prometheus dans Kubernetes (l'observabilité
+   reste démontrée dans Compose).
    **Poste à 7,9 Go de RAM, `.wslconfig` appliqué (Docker : 4,8 Gio, 4 processeurs)** :
    Minikube avec --memory=4096 --cpus=3. Dimensionner au plus juste
    (requests/limits des pods ; JVM Spring avec `-XX:MaxRAMPercentage` et limite ~384 Mi ; Kafka KRaft avec

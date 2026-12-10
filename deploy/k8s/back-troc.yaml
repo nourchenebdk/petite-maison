@@ -1,5 +1,5 @@
-# back-troc (US1, US2, US5). Nombre de réplicas : piloté par l'HPA (1 à 2), donc absent d'ici,
-# sinon Argo CD le remettrait à la valeur de Git à chaque synchronisation.
+# back-troc (US1, US2, US5). Nombre de réplicas : piloté par l'HPA (1 à 2), donc absent d'ici :
+# un « kubectl apply » le remettrait à la valeur du fichier à chaque déploiement.
 apiVersion: v1
 kind: Service
 metadata:
@@ -32,7 +32,8 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: back-troc
-          image: ghcr.io/nourchenebdk/petite-maison-back-troc   # tag fixé par l'overlay
+          image: petite-maison/back-troc:local   # construite dans Minikube (minikube image build)
+          imagePullPolicy: Never         # jamais téléchargée : l'image locale ou rien
           # point d'entrée de l'image, avec une heap à 55 % de la limite (75 % dans l'image) :
           # sous 384 Mi, la mémoire hors heap (métaspace, threads) ne tiendrait pas avec 75 %
           command: ["java", "-XX:MaxRAMPercentage=55", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]

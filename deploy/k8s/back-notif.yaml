@@ -32,7 +32,8 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: back-notif
-          image: ghcr.io/nourchenebdk/petite-maison-back-notif   # tag fixé par l'overlay
+          image: petite-maison/back-notif:local   # construite dans Minikube (minikube image build)
+          imagePullPolicy: Never         # jamais téléchargée : l'image locale ou rien
           # point d'entrée de l'image, avec une heap à 55 % de la limite (75 % dans l'image) :
           # sous 384 Mi, la mémoire hors heap (métaspace, threads) ne tiendrait pas avec 75 %
           command: ["java", "-XX:MaxRAMPercentage=55", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]
