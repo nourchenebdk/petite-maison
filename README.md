@@ -6,7 +6,7 @@ Prototype de la plateforme `petitemaisonepouvante.com`. La fonctionnalité méti
 
 ```
                  ┌─────────────── réseau "frontend" ───────────────┐
-Internet ─HTTPS─▶│ nginx (reverse proxy, TLS) ──▶ front (React)    │
+Internet ─HTTPS─▶│ nginx (reverse proxy, TLS) ──▶ front (HTML/JS)  │
                  └──────┬──────────────────────────────────────────┘
                         │ /api, /auth
                  ┌──────▼──────────── réseau "backend" (interne) ─────┐

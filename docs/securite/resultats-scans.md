@@ -184,7 +184,7 @@ Seuil bloquant (risque élevé) : conforme à chaque scan. Après corrections, *
 
 | Alerte ZAP | Cause réelle | Correction |
 |---|---|---|
-| 100000 « Server Error » (13 occurrences) et 100001 « Unexpected Content-Type » (14) | **Aucune ne venait des services.** Ce sont toutes des **502 de nginx**, avec une page HTML, sur des adresses hors API : `/`, `/api`, `/api/troc`, des chemins aléatoires, et des sondes de métadonnées cloud (`/latest/meta-data/`, `/computeMetadata/v1/`…). Ces adresses tombaient dans `location /`, qui renvoie vers le front React, pas encore livré | nginx répond **404 `application/problem+json`** à toute adresse inconnue sous `/api` et, tant que le front n'existe pas, à toute autre adresse. Plus aucune page HTML ni aucun 5xx |
+| 100000 « Server Error » (13 occurrences) et 100001 « Unexpected Content-Type » (14) | **Aucune ne venait des services.** Ce sont toutes des **502 de nginx**, avec une page HTML, sur des adresses hors API : `/`, `/api`, `/api/troc`, des chemins aléatoires, et des sondes de métadonnées cloud (`/latest/meta-data/`, `/computeMetadata/v1/`…). Ces adresses tombaient dans `location /`, qui renvoie vers le front, pas encore livré | nginx répond **404 `application/problem+json`** à toute adresse inconnue sous `/api` et, tant que le front n'existe pas, à toute autre adresse. Plus aucune page HTML ni aucun 5xx |
 | 10035 « HSTS Multiple Header Entries » | HSTS posé par nginx **et** par l'amont (Spring Security, Keycloak) | nginx seul pose HSTS ; celui de l'amont est masqué (`proxy_hide_header`) |
 | 90004 « Cross-Origin-Resource-Policy » | En-tête absent | `Cross-Origin-Resource-Policy: same-origin` sur toutes les réponses |
 | 10063 « Permissions Policy Header Not Set » | En-tête absent | `Permissions-Policy` (caméra, micro, géolocalisation, paiement, USB désactivés) |
@@ -204,7 +204,7 @@ Seuil bloquant (risque élevé) : conforme à chaque scan. Après corrections, *
 | 10010 Cookie sans `HttpOnly` (faible) | `KC_AUTH_SESSION_HASH` | **Voulu par Keycloak** : ce cookie est lu par le script de la page de connexion pour détecter un changement de session entre onglets. Il contient une empreinte, pas l'identifiant de session (qui, lui, est `HttpOnly`) | Aucune action (comportement du produit) ; à suivre dans les notes de version de Keycloak | 8.5 |
 | 90004 `Cross-Origin-Opener-Policy` et `Cross-Origin-Embedder-Policy` absents (faible) | Pages de Keycloak | Isolation inter-origines non demandée | `Cross-Origin-Opener-Policy: same-origin` dans `entetes-communs.conf`, **à tester** avec le flux de connexion du front (pas de fenêtre popup prévue). `Cross-Origin-Embedder-Policy: require-corp` est déconseillé : il bloquerait des ressources sans bénéfice ici | 8.26 |
 
-**Traitement proposé.** Ces réglages touchent le comportement de connexion. Il faut les essayer avec le front React, qui n'existe pas encore. Ils sont donc reportés au plan de remédiation (R2 « durcissement des en-têtes et de la CSP de Keycloak »), avec un test du parcours de connexion comme critère de fin. Aucun n'est de risque élevé.
+**Traitement proposé.** Ces réglages touchent le comportement de connexion. Il faut les essayer avec le mini front HTML/JS, qui n'existe pas encore. Ils sont donc reportés au plan de remédiation (R2 « durcissement des en-têtes et de la CSP de Keycloak »), avec un test du parcours de connexion comme critère de fin. Aucun n'est de risque élevé.
 
 Piste ISO/IEC 27002:2022 pour le scan lui-même : 8.29 (tests de sécurité dans le développement et l'acceptation).
 

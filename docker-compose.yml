@@ -253,7 +253,7 @@ services:
       resources:
         limits: { memory: 512m }
 
-  # front      : React (build npm) servi par nginx
+  # front      : mini front HTML/JS servi par nginx (PKCE)
 
   # ------------------------------------------------------------- Qualité ---
   # SonarQube Community : analyse statique (bugs, vulnérabilités, duplication, dette).
