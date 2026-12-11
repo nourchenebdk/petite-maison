@@ -32,7 +32,7 @@
   "clients": [
     {
       "clientId": "pme-front",
-      "name": "Front React",
+      "name": "Front web (HTML/JS, PKCE)",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,

@@ -38,9 +38,10 @@ US5 modération. back-troc porte US1/US2/US5, back-notif porte US3/US4.
 - **Présentation** : schémas lisibles, démo préparée, vocabulaire précis.
 
 ## Stack
-Java 21 / Spring Boot 3.5, Maven, React (npm), PostgreSQL 17, Kafka 4.1 (KRaft), Keycloak 26, nginx,
+Java 21 / Spring Boot 3.5, Maven, mini front HTML/JS servi par nginx (connexion Keycloak PKCE, liste et publication
+d'annonces), PostgreSQL 17, Kafka 4.1 (KRaft), Keycloak 26, nginx,
 Prometheus/Grafana, GitHub Actions. Qualité et sécurité : JaCoCo, SonarQube Community, gitleaks, Trivy,
-OWASP ZAP. Dev local : Docker Compose. Plus tard : Minikube + Argo CD.
+OWASP ZAP. Dev local : Docker Compose. Orchestration : Minikube (manifestes simples dans `deploy/k8s/`).
 
 ## Commandes
 ```bash
@@ -54,6 +55,10 @@ cd services/back-notif && ./mvnw verify  # idem pour back-notif
 ./scripts/sonar-analyse.sh         # démarre SonarQube (profil qualite) et analyse les deux services
 ./scripts/trivy-scan.sh fs back-troc   # ou : image back-troc ; risques acceptés : services/*/.trivyignore
 ./scripts/zap-scan.sh              # DAST (stack démarrée + comptes de démo)
+# Minikube (stack Compose ARRÊTÉE) :
+./scripts/deploy-k8s.sh            # images (minikube image build), Secrets (.env), ConfigMaps (infra/), manifestes, comptes, accès, démos
+./scripts/deploy-k8s.sh mesures    # ou : acces, demos, charge (HPA 1 -> 2), disponibilite, arreter
+CIBLE=k8s ./scripts/create-demo-users.sh   # comptes de démo dans le Keycloak de Minikube
 ```
 Les fonctions communes des démos (jetons, appels HTTP) sont dans `scripts/lib/demo-commun.sh`.
 La CI appelle ces mêmes scripts (`_service-maven.yml`, `securite.yml`, `dast.yml`) ; rapports dans `rapports/` (ignoré).
@@ -63,10 +68,19 @@ Poste de dev sous Windows + Git Bash (7,9 Go de RAM) :
 - **Avast inspecte le TLS** (certificat « Avast Web/Mail Shield Root ») : Java a besoin de
   `MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`, et les conteneurs (docker build des services,
   Trivy, apk/wget) échouent tant que l'analyse HTTPS d'Avast est active. La CI n'est pas concernée.
+  Avast intercepte aussi 127.0.0.1, par intermittence (1 connexion sur 5 constatée) : l'API de Minikube
+  devient injoignable (kubectl : « unknown authority »), détecté par `scripts/lib/k8s-commun.sh` (5 essais).
+  Minikube ne peut pas non plus télécharger ses images (`registry.k8s.io`) : nœud « NotReady ».
+  Vérification : le certificat de https://github.com doit être émis par Sectigo/DigiCert, pas par Avast.
+  L'analyse peut se réactiver après un redémarrage du PC : la désactiver à nouveau.
 - `MSYS_NO_PATHCONV=1` uniquement sur les commandes `docker exec` (chemins Linux) ; exporté globalement,
   il casse les chemins de fichiers temporaires passés à curl.
 - Corps JSON accentués envoyés à curl par stdin (`--data-binary @-`) : en argument, ils sont transcodés
   dans la page de code Windows et ne sont plus de l'UTF-8 valide.
+- **Compose et Minikube ne tournent jamais en même temps** (même VM Docker de 5 Go, `.wslconfig`) :
+  `docker compose --profile qualite stop` avant Minikube, `minikube stop` avant Compose. Les scripts
+  Minikube vérifient que la stack Compose est arrêtée et s'arrêtent sinon.
+- Minikube 1.39 et kubectl 1.37 installés par winget (le kubectl 1.32 de Docker Desktop est trop ancien).
 
 ## back-troc (services/back-troc)
 - Package `fr.petitemaison.troc` : `annonce` (entité, service, contrôleur, dto), `securite`, `evenement`, `erreur`.
@@ -102,6 +116,11 @@ Poste de dev sous Windows + Git Bash (7,9 Go de RAM) :
   pas livré, `/` répondent 404 `application/problem+json` (`location @introuvable`) : jamais de page HTML ni de
   502. En-têtes communs (HSTS, CORP, Permissions-Policy) : `infra/nginx/entetes-communs.conf`, HSTS posé par
   nginx seul (celui des services amont est masqué).
+- nginx écoute sur 8080/8443 (publiés sur 80/443 dans Compose, Service 443 -> 8443 dans Kubernetes) :
+  même `infra/nginx/nginx.conf` pour l'image officielle (Compose) et l'image non-root (Kubernetes).
+  Résolveur DNS et adresses amont (`$amont_*`) : `infra/nginx/environnement-compose.conf` et
+  `deploy/k8s/nginx/environnement-k8s.conf` (noms complets des Services : le résolveur de nginx
+  ignore les domaines de recherche).
 
 ## Comptes de démo (Keycloak, e-mails @demo.local)
 | Compte | Rôle | Usage dans la démo | Mot de passe (.env) |
@@ -134,8 +153,8 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
   back-notif : chaque microservice se construit, se versionne et se déploie seul, sans bibliothèque commune
   qui les lierait. DRY est appliqué à l'intérieur de chaque service (mesuré par la duplication Sonar) et dans
   la CI (workflow réutilisable `.github/workflows/_service-maven.yml`).
-- **SonarQube Community en conteneur, pas SonarCloud** : le POC n'utilise aucun service cloud et le code
-  du dépôt privé ne sort pas de l'infrastructure (CI comprise). En local : service `sonarqube` (profil Compose
+- **SonarQube Community en conteneur, pas SonarCloud** : aucun service cloud dans le POC, outil
+  auto-hébergé (CI comprise). En local : service `sonarqube` (profil Compose
   `qualite`, base `sonar` dans l'instance PostgreSQL unique). En CI : conteneur éphémère. Le même script
   `scripts/sonar-analyse.sh` sert aux deux. Poste à 7,9 Go de RAM (Docker limité à 5 Go) : lancer
   SonarQube stack arrêtée.
@@ -162,24 +181,49 @@ Les anciens comptes nour, bob.membre et mod.chloe ne sont plus utilisés.
   en-tête, aucun cookie). À réactiver si l'authentification passe par cookie. Tout autre constat de scan :
   ne pas le masquer sans décision explicite de ma part.
 
+- **Minikube** (constats A4 à A6 de `docs/securite/resultats-scans.md`) : Keycloak en `start-dev`, Kafka en
+  PLAINTEXT, aucune NetworkPolicy (Minikube sans Calico) : le cloisonnement de `network.yaml` n'a pas
+  d'équivalent dans le cluster. Remédiations documentées dans ce fichier.
+
 ## État
 Fait : infra Compose, réseaux segmentés, nginx TLS, Keycloak, comptes de démo, Prometheus/Grafana
 (scrape des 4 cibles), logs JSON ECS,
 back-troc (US1/US2/US5, tests unitaires + intégration Testcontainers, image non-root, `demo-troc.sh`),
 back-notif (US3/US4, idem, DLQ, `demo-notif.sh`),
 CI : workflow réutilisable `_service-maven.yml` appelé par `back-troc.yml` et `back-notif.yml`.
-En cours (branche `feat/pipeline-securite`) : gitleaks, SonarQube (local + CI), Trivy (fs + image), ZAP
-(`dast.yml`), `docs/pipeline.md`, `docs/indicateurs.md`, `docs/securite/resultats-scans.md`, `docs/api/openapi.yaml`.
-Résultats Trivy image et ZAP à reporter depuis les artifacts de la CI.
+Pipeline qualité et sécurité (PR #3, fusionnée le 2026-12-05) : gitleaks (`securite.yml`), SonarQube
+(local + CI, quality gate verte), Trivy fs + image (0 active, T1 accepté), ZAP + démos de bout en bout
+(`dast.yml`, vert en CI : 0 alerte élevée, alertes restantes propres à Keycloak), `docs/pipeline.md`,
+`docs/indicateurs.md`, `docs/securite/resultats-scans.md`, `docs/api/openapi.yaml`.
+Pièges CI connus :
+- Maven Central renvoie 429 au-delà d'un certain volume : Trivy fs tourne en `--offline-scan` sur `~/.m2`
+  (rempli par `dependency:go-offline`). Un 429 de Maven lui-même est transitoire : relancer le job.
+- Un script lancé par la CI doit être exécutable dans Git : `git update-index --chmod=+x` (Windows ne
+  l'enregistre pas).
 
 À faire, par priorité :
-1. Pipeline qualité et sécurité (gitleaks, SonarQube + quality gate, Trivy fs et image, ZAP) et `docs/`.
-2. Minikube + Argo CD (publication des images sur GHCR, déploiement, disponibilité et montée en charge).
-   **Poste à 7,9 Go de RAM, WSL2/Docker limité à 5 Go (`.wslconfig`)** : dimensionner au plus juste
+1. Minikube, plan simplifié (2026-12-10) : manifestes simples dans `deploy/k8s/` (sans Kustomize), images
+   construites par `minikube image build`, Secrets depuis `.env`, TLS par le certificat auto-signé, HPA sur
+   back-troc, `scripts/deploy-k8s.sh`, securityContext + Pod Security restricted. **Annulés** : Argo CD, GHCR,
+   cert-manager, Calico/NetworkPolicies, bac à sable Strimzi, Prometheus dans Kubernetes (l'observabilité
+   reste démontrée dans Compose).
+   Documents : `docs/experimentation/protocole.md` (a : CI/CD, b : Kafka dans Minikube), `docs/deploiement.md`.
+   **Validé dans Minikube (2026-12-10)** : stack prête en 284 s, démos 14/14 et 16/16 (`CIBLE=k8s` pour
+   `create-demo-users.sh` et `demo-troc.sh`), `pme` à 1 746 Mi (nœud 3 079 Mi), HPA 1 → 2 → 1,
+   mise à jour progressive sans échec (pause `preStop` de 5 s), panne du pod unique = 25 s de coupure,
+   redémarrage de Kafka sans perte (15 s, lag 0). Résultats dans `docs/deploiement.md` et le protocole (b).
+   Pièges Minikube : les manifestes ne fixent pas le namespace (toujours `kubectl -n pme apply -f deploy/k8s/`,
+   sinon tout part dans `default`) ; sous Windows, `minikube image build` exige `-f Dockerfile` et renvoie 0
+   même en cas d'échec (le script vérifie l'image avec `minikube image ls`).
+   Compose revalidé après le passage de nginx en 8080/8443 (2026-12-10) : démos 14/14 et 16/16,
+   80 -> 301 HTTPS, 404 `application/problem+json`, HSTS. Ne pas pousser sans accord.
+   **Poste à 7,9 Go de RAM, `.wslconfig` appliqué (Docker : 4,8 Gio, 4 processeurs)** :
+   Minikube avec --memory=4096 --cpus=3. Dimensionner au plus juste
    (requests/limits des pods ; JVM Spring avec `-XX:MaxRAMPercentage` et limite ~384 Mi ; Kafka KRaft avec
    `KAFKA_HEAP_OPTS` réduit ; Keycloak avec heap réduite) ; Minikube sur le driver docker, pas de SonarQube
    en même temps ; montée en charge démontrée avec peu de réplicas (HPA 1 → 2).
-3. Tests de charge JMeter (indicateur performance).
-4. Tableau de bord Grafana.
-5. Front React (les scripts de démo montrent déjà les US de bout en bout).
-6. Plan de remédiation ISO/IEC 27002 (dont `troc.annonce-masquee` et la suppression de `pme-tests`).
+2. Tests de charge JMeter (indicateur performance).
+3. Tableau de bord Grafana.
+4. Mini front HTML/JS servi par nginx (connexion Keycloak PKCE, liste et publication d'annonces) ;
+   les scripts de démo montrent déjà les US de bout en bout.
+5. Plan de remédiation ISO/IEC 27002 (dont `troc.annonce-masquee` et la suppression de `pme-tests`).

@@ -1,0 +1,66 @@
+# nginx : point d'entrée UNIQUE, même nginx.conf que Compose (ConfigMap nginx-conf).
+# Image non-root (uid 101), système de fichiers en lecture seule. Certificat : Secret pme-tls,
+# créé par scripts/deploy-k8s.sh depuis le certificat auto-signé d'init-local.sh. Accès depuis le poste :
+#   kubectl -n pme port-forward svc/nginx 443:443   ->  https://localhost
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx
+  labels: { app: nginx }
+spec:
+  selector: { app: nginx }
+  ports:
+    - { name: https, port: 443, targetPort: 8443 }
+    - { name: http, port: 80, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx
+  labels: { app: nginx }
+spec:
+  replicas: 1
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app: nginx }
+  template:
+    metadata:
+      labels: { app: nginx }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.28-alpine
+          ports:
+            - { name: https, containerPort: 8443 }
+            - { name: http, containerPort: 8080 }
+          resources:
+            requests: { cpu: 25m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          readinessProbe:
+            tcpSocket: { port: https }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: https }
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
+            - { name: conf, mountPath: /etc/nginx/entetes-communs.conf, subPath: entetes-communs.conf, readOnly: true }
+            - { name: conf, mountPath: /etc/nginx/environnement.conf, subPath: environnement.conf, readOnly: true }
+            - { name: certs, mountPath: /etc/nginx/certs, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: conf
+          configMap: { name: nginx-conf }
+        - name: certs
+          secret: { secretName: pme-tls }
+        - { name: tmp, emptyDir: {} }

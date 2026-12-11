@@ -1,0 +1,78 @@
+# back-notif (US3, US4) : consommateur Kafka. Une seule instance (pas d'HPA) ; nombre de réplicas
+# absent d'ici : 1 par défaut.
+apiVersion: v1
+kind: Service
+metadata:
+  name: back-notif
+  labels: { app: back-notif }
+spec:
+  selector: { app: back-notif }
+  ports:
+    - { name: http, port: 8080 }
+    - { name: management, port: 8081 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: back-notif
+  labels: { app: back-notif }
+spec:
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }   # mise à jour sans coupure
+  selector:
+    matchLabels: { app: back-notif }
+  template:
+    metadata:
+      labels: { app: back-notif }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001     # utilisateur de l'image (Dockerfile)
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: back-notif
+          image: petite-maison/back-notif:local   # construite dans Minikube (minikube image build)
+          imagePullPolicy: Never         # jamais téléchargée : l'image locale ou rien
+          # point d'entrée de l'image, avec une heap à 55 % de la limite (75 % dans l'image) :
+          # sous 384 Mi, la mémoire hors heap (métaspace, threads) ne tiendrait pas avec 75 %
+          command: ["java", "-XX:MaxRAMPercentage=55", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/app.jar"]
+          env:
+            - { name: NOTIF_DB_URL, value: "jdbc:postgresql://postgres:5432/notif" }
+            - { name: NOTIF_DB_USER, value: notif }
+            - name: NOTIF_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: pme-secrets, key: NOTIF_DB_PASSWORD } }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: JWT_JWK_SET_URI, value: "http://keycloak:8080/auth/realms/petitemaison/protocol/openid-connect/certs" }
+            - { name: JWT_ISSUER_URI, value: "https://localhost/auth/realms/petitemaison" }
+            - { name: JWT_AUDIENCE, value: pme-api }
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 8081 }
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 384Mi }
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: management }
+            periodSeconds: 5
+            failureThreshold: 36    # 3 min
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: management }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: management }
+            periodSeconds: 20
+            failureThreshold: 3
+          # pause avant SIGTERM : le Service et nginx cessent d'envoyer des requêtes au pod
+          # avant son arrêt (retrait des endpoints asynchrone), puis arrêt gracieux de Spring
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }   # dossiers de travail de Tomcat
+      volumes:
+        - { name: tmp, emptyDir: {} }
